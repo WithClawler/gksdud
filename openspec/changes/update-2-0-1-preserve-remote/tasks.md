@@ -10,7 +10,7 @@
 
 - [x] 2.1 Universal 빌드·서명 검증·전체 자체 테스트와 원격/일반/앱 정보 화면 렌더를 통과한다.
 - [ ] 2.2 백업 후 앱을 교체하고 실제 실행 경로·2.0.1 버전·CLI·기존 설정·접근성 및 앱 화면을 확인한다.
-- [ ] 2.3 OpenSpec strict validation과 diff 검토 후 검증한 변경을 commit하고 현재 origin/main으로 push한다.
+- [x] 2.3 OpenSpec strict validation과 diff 검토 후 검증한 변경을 commit하고 현재 origin/main으로 push한다. 구현은 `8940d6e`로 반영됐다.
 
 ## Workflow follow-up
 
