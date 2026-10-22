@@ -228,8 +228,10 @@ extension AppDelegate {
     }
     func refreshSpecialMode() {
         for button in specialButtons { button.state = button.tag == specialMode.rawValue ? .on : .off }
-        specialStatus.stringValue = ""
+        showSpecialStatus("")
     }
+    // Empty, it takes no room between the sections.
+    func showSpecialStatus(_ text: String) { specialStatus.stringValue = text; specialStatus.isHidden = text.isEmpty }
     static func sourceIdentity(_ source: TISInputSource) -> InputSourceIdentity? {
         guard let id = TISGetInputSourceProperty(source, kTISPropertyInputSourceID),
               let languages = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages) else { return nil }
@@ -248,9 +250,11 @@ extension AppDelegate {
             if let current = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
                let identity = Self.sourceIdentity(current), identity.language.hasPrefix("en") { return identity }
             return self?.availableSource("en").flatMap(Self.sourceIdentity)
-        }, select: { identity in
-            guard let source = Self.sourceForID(identity.id) else { return false }
-            return TISSelectInputSource(source) == noErr
+        }, select: { [weak self] identity in
+            guard let source = Self.sourceForID(identity.id), TISSelectInputSource(source) == noErr else { return false }
+            // A round trip that returns before its notifications are read still reorders the recent sources.
+            self?.sourceHistory.note(identity.id)
+            return true
         }, frontmost: { NSWorkspace.shared.frontmostApplication?.processIdentifier }, post: { event in
             event.post(tap: .cghidEventTap)
         }, later: { delay, action in
@@ -271,7 +275,7 @@ extension AppDelegate {
             // character. Only a zero-length result means another stroke is pending.
             return result == noErr ? (length == 0 ? next : 0) : nil
         }), marker: nativePulseMarker)
-        controller.report = { [weak self] text in self?.specialStatus.stringValue = text }
+        controller.report = { [weak self] text in self?.showSpecialStatus(text) }
         controller.willBegin = { [weak self] in self?.cancelLongPress(); self?.cancelCapsRestore(); self?.refreshSpecialMode() }
         controller.didFinish = { [weak self] in
             DispatchQueue.main.async { self?.updateInputIndicator(); self?.scheduleCapsRestore() }

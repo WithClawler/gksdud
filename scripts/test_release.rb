@@ -21,23 +21,34 @@ class ReleaseTests < Minitest::Test
   def test_stable_and_prerelease_assets_are_separate
     stable = ReleaseMetadata.new('1.2.0', 'v1.2.0')
     pre = ReleaseMetadata.new('1.2.0', 'pre-v1.2.0')
+    canary = ReleaseMetadata.new('1.2.0', 'canary-v1.2.0')
     refute stable.prerelease?
     assert pre.prerelease?
-    assert_equal 'gksdud-1.2.0-macos-universal.zip', stable.filename
-    assert_equal 'gksdud-1.2.0-pre-macos-universal.zip', pre.filename
-    refute_equal stable.asset_version, pre.asset_version
-    legacy = ReleaseMetadata.new('1.2.0', 'pre-v.1.2.0')
-    assert legacy.prerelease?
-    assert_equal pre.filename, legacy.filename
+    assert canary.prerelease?
+    assert_equal 'gksdud-1.2.0.zip', stable.filename
+    assert_equal 'gksdud-1.2.0-pre.zip', pre.filename
+    assert_equal 'gksdud-dev-1.2.0.zip', canary.filename
+    # Apps up to 1.7.1 download the old name, which holds the self-signed copy while they move to Developer ID.
+    assert ReleaseMetadata::SELF_SIGNED_COPY
+    assert_equal 'gksdud-1.2.0-macos-universal.zip', stable.self_signed_filename
+    assert_equal 'gksdud-dev-1.2.0-macos-universal.zip', canary.self_signed_filename
+    assert_nil pre.self_signed_filename
+    # The Homebrew note about asking again ends with the copy.
+    tap = File.read("#{ROOT}/scripts/update-tap.py")[/^MOVING_TO_DEVELOPER_ID = (True|False)$/, 1]
+    assert_equal ReleaseMetadata::SELF_SIGNED_COPY.to_s, tap.downcase
+    assert_equal %w[gksdud gksdud gksdud-dev], [stable, pre, canary].map(&:app)
+    assert_equal 'io.gksdud.inputswitch.dev', canary.identifier
+    assert_equal 'io.gksdud.inputswitch', pre.identifier
+    assert_equal 3, [stable, pre, canary].map(&:asset_version).uniq.length
   end
 
-  def test_workflow_triggers_for_both_prerelease_tag_formats
+  def test_only_prerelease_tags_trigger_on_push
     workflow = YAML.load_file("#{ROOT}/.github/workflows/release.yml")
     triggers = workflow.fetch('on') { workflow.fetch(true) }
     patterns = triggers.fetch('push').fetch('tags')
-    %w[v1.2.0 pre-v1.2.0 pre-v.1.2.0].each do |tag|
-      assert patterns.any? { |pattern| File.fnmatch?(pattern, tag) }, "No push trigger for #{tag}"
-    end
+    assert patterns.any? { |pattern| File.fnmatch?(pattern, 'pre-v1.2.0') }, 'No push trigger for pre-v1.2.0'
+    assert patterns.any? { |pattern| File.fnmatch?(pattern, 'canary-v1.2.0') }, 'No push trigger for canary-v1.2.0'
+    refute patterns.any? { |pattern| File.fnmatch?(pattern, 'v1.2.0') }, 'Stable tags must use manual release'
   end
 
   def with_release_repository
@@ -60,12 +71,16 @@ class ReleaseTests < Minitest::Test
 
   def test_pushed_tags_must_match_source_version
     with_release_repository do |selection, _, _|
-      %w[v1.2.0 pre-v1.2.0 pre-v.1.2.0].each do |tag|
+      %w[v1.2.0 pre-v1.2.0].each do |tag|
         result = selection.resolve(event: 'push', tag: tag, version: '', source: '', summary: '')
         assert_equal '1.2.0', result.fetch(:version)
         assert_equal tag.start_with?('pre-v'), result.fetch(:prerelease)
       end
       assert_raises(ArgumentError) { selection.resolve(event: 'push', tag: 'v9.0.0', version: '', source: '', summary: '') }
+      # A canary's version is its tag's, ahead of the source.
+      result = selection.resolve(event: 'push', tag: 'canary-v9.0.0', version: '', source: '', summary: '')
+      assert_equal ['9.0.0', 'canary', true], result.values_at(:version, :channel, :prerelease)
+      assert_raises(ArgumentError) { selection.resolve(event: 'push', tag: 'canary-v9.0', version: '', source: '', summary: '') }
     end
   end
 
@@ -138,56 +153,81 @@ class ReleaseTests < Minitest::Test
 
   # Run the actual publication shell block against a fake gh command. No network
   # or signing secrets are used, and no tag or release is created.
-  def release_arguments(tag)
+  def release_arguments(tag, tag_type: 'commit', message: '')
     metadata = ReleaseMetadata.new('1.2.0', tag)
     workflow = YAML.load_file("#{ROOT}/.github/workflows/release.yml")
     step = workflow.fetch('jobs').fetch('release').fetch('steps').find do |item|
       item.fetch('name', '').start_with?('Create stable draft')
     end
     Dir.mktmpdir('gksdud-release-test-') do |dir|
-      File.write("#{dir}/gh", "#!/usr/bin/ruby\nrequire 'json'\nFile.write(ENV.fetch('CAPTURE'), JSON.generate(ARGV))\n")
+      File.write("#{dir}/gh", <<~RUBY)
+        #!/usr/bin/ruby
+        require 'json'
+        if ARGV.first == 'api'
+          puts ARGV[1].include?('/git/ref/tags/') ? "\#{ENV.fetch('TAG_TYPE')} 0123abc" : ENV.fetch('TAG_MESSAGE')
+          exit
+        end
+        File.write(ENV.fetch('CAPTURE'), JSON.generate(ARGV))
+        File.write(ENV.fetch('NOTES'), File.read(ARGV.fetch(ARGV.index('--notes-file') + 1)))
+      RUBY
       File.chmod(0755, "#{dir}/gh")
       env = metadata.outputs.transform_keys { |key| key.to_s.upcase }.transform_values(&:to_s)
       env.merge!('PATH' => "#{dir}:#{ENV.fetch('PATH')}", 'GITHUB_REPOSITORY' => 'codingnoye/gksdud',
-                 'SOURCE_ROOT' => 'release-source',
-                 'CAPTURE' => "#{dir}/args.json")
+                 'SOURCE_ROOT' => 'release-source', 'RUNNER_TEMP' => dir, 'TAG_TYPE' => tag_type, 'TAG_MESSAGE' => message,
+                 'CAPTURE' => "#{dir}/args.json", 'NOTES' => "#{dir}/notes.md")
       output, status = Open3.capture2e(env, '/bin/bash', '-c', step.fetch('run'), chdir: ROOT)
       assert status.success?, output
-      JSON.parse(File.read("#{dir}/args.json"))
+      [JSON.parse(File.read("#{dir}/args.json")), File.read("#{dir}/notes.md")]
     end
   end
 
   def test_stable_remains_a_draft
-    args = release_arguments('v1.2.0')
+    args, = release_arguments('v1.2.0')
     assert_equal ['release', 'create', 'v1.2.0'], args.first(3)
     assert_includes args, '--draft'
     refute_includes args, '--prerelease'
-    assert_includes args, 'release-source/outputs/gksdud-1.2.0-macos-universal.zip'
-    assert_includes args, 'release-source/outputs/release-1.2.0/SHA256SUMS'
+    assert_equal ['release-source/outputs/gksdud-1.2.0.zip', 'release-source/outputs/gksdud-1.2.0-macos-universal.zip',
+                  'release-source/outputs/release-1.2.0/SHA256SUMS'], args[3, 3]
     assert_includes args, '.github/RELEASE_NOTES.md'
     assert_includes args, '--verify-tag'
   end
 
   def test_prerelease_is_published_without_changing_latest
-    %w[pre-v1.2.0 pre-v.1.2.0].each do |tag|
-      args = release_arguments(tag)
-      assert_equal ['release', 'create', tag], args.first(3)
-      assert_includes args, '--prerelease'
-      assert_includes args, '--latest=false'
-      refute_includes args, '--draft'
-      assert_includes args, 'release-source/outputs/gksdud-1.2.0-pre-macos-universal.zip'
-      assert_includes args, 'release-source/outputs/release-1.2.0-pre/SHA256SUMS'
-      assert_includes args, '.github/PRERELEASE_NOTES.md'
-      assert_includes args, '--generate-notes'
-      assert_includes args, '--verify-tag'
-    end
+    args, = release_arguments('pre-v1.2.0')
+    assert_equal ['release', 'create', 'pre-v1.2.0'], args.first(3)
+    assert_includes args, '--prerelease'
+    assert_includes args, '--latest=false'
+    refute_includes args, '--draft'
+    assert_equal ['release-source/outputs/gksdud-1.2.0-pre.zip', 'release-source/outputs/release-1.2.0-pre/SHA256SUMS'], args[3, 2]
+    assert_includes args, '.github/PRERELEASE_NOTES.md'
+    assert_includes args, '--generate-notes'
+    assert_includes args, '--verify-tag'
+  end
+
+  def test_canary_is_published_with_the_tag_message_without_changing_latest
+    message = "### 요약\n- 카나리아 항목"
+    args, notes = release_arguments('canary-v1.2.0', tag_type: 'tag', message: message)
+    assert_equal ['release', 'create', 'canary-v1.2.0'], args.first(3)
+    assert_includes args, '--prerelease'
+    assert_includes args, '--latest=false'
+    refute_includes args, '--draft'
+    refute_includes args, '--generate-notes'
+    assert_includes args, 'gksdud-dev 1.2.0 Canary'
+    assert_includes args, 'release-source/outputs/gksdud-dev-1.2.0.zip'
+    assert_includes args, 'release-source/outputs/gksdud-dev-1.2.0-macos-universal.zip'
+    assert_includes args, 'release-source/outputs/release-1.2.0-canary/SHA256SUMS'
+    assert notes.start_with?("#{message}\n\n### 카나리아"), notes
+    _, notes = release_arguments('canary-v1.2.0')
+    assert_equal File.read("#{ROOT}/.github/CANARY_NOTES.md"), notes, 'A lightweight tag has no message'
   end
 
   def test_stable_publication_requires_explicit_dispatch_and_keeps_tap_in_actions
     workflow = YAML.load_file("#{ROOT}/.github/workflows/release.yml")
     triggers = workflow.fetch('on') { workflow.fetch(true) }
     inputs = triggers.fetch('workflow_dispatch').fetch('inputs')
-    assert_equal %w[release_summary source_ref version], inputs.keys.sort
+    assert_equal %w[make_latest release_summary release_warning source_ref version], inputs.keys.sort
+    assert_equal true, inputs.fetch('make_latest').fetch('default')
+    refute inputs.fetch('release_warning').fetch('required')
     assert_equal 'main', inputs.fetch('source_ref').fetch('default')
     steps = workflow.fetch('jobs').fetch('release').fetch('steps')
     publish = steps.find { |step| step['name'] == 'Publish verified stable draft' }
@@ -203,7 +243,7 @@ class ReleaseTests < Minitest::Test
     assert_equal 'false', create_tag.fetch('if')[/== '([^']+)'/, 1]
   end
 
-  def publication_result(draft: true, prerelease: false, actual_tag: 'v1.2.0', summary: 'Input fixes', view_exit: 0, edit_exit: 0)
+  def publication_result(draft: true, prerelease: false, actual_tag: 'v1.2.0', summary: 'Input fixes', warning: '', latest: 'true', view_exit: 0, edit_exit: 0)
     Dir.mktmpdir('gksdud-publish-test-') do |dir|
       File.write("#{dir}/gh", <<~RUBY)
         #!/usr/bin/ruby
@@ -217,7 +257,7 @@ class ReleaseTests < Minitest::Test
         exit ENV.fetch('EDIT_EXIT').to_i
       RUBY
       File.chmod(0755, "#{dir}/gh")
-      env = { 'PATH' => "#{dir}:#{ENV.fetch('PATH')}", 'RELEASE_SUMMARY' => summary,
+      env = { 'PATH' => "#{dir}:#{ENV.fetch('PATH')}", 'RELEASE_SUMMARY' => summary, 'RELEASE_WARNING' => warning, 'MAKE_LATEST' => latest,
               'RELEASE_JSON' => JSON.generate(tagName: actual_tag, isDraft: draft, isPrerelease: prerelease),
               'CAPTURE' => "#{dir}/args.json", 'NOTES' => "#{dir}/notes.md",
               'VIEW_EXIT' => view_exit.to_s, 'EDIT_EXIT' => edit_exit.to_s }
@@ -238,6 +278,19 @@ class ReleaseTests < Minitest::Test
     assert_includes notes, summary
     refute_includes notes, '<!-- 게시 전'
     assert_includes notes, 'brew install --cask codingnoye/tap/gksdud'
+    refute_includes notes, '### 경고'
+  end
+
+  def test_publish_can_leave_the_latest_release_alone
+    status, args, _, output = publication_result(latest: 'false')
+    assert status.success?, output
+    assert_equal ['--draft=false', '--latest=false'], args.last(2)
+  end
+
+  def test_publish_adds_the_warning_section_after_the_summary
+    status, _, notes, output = publication_result(summary: '- 서명 변경', warning: " - 손쉬운 사용 권한을 다시 허용\n")
+    assert status.success?, output
+    assert_includes notes, "### 요약\n\n- 서명 변경\n\n### 경고\n\n- 손쉬운 사용 권한을 다시 허용\n\n### 설치"
   end
 
   def test_published_release_is_not_edited_on_retry

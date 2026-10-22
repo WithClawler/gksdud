@@ -57,7 +57,7 @@ extension AppDelegate {
     func releaseRemoteKey() {
         if let target = remoteHeldTarget, let up = CGEvent(keyboardEventSource: nil, virtualKey: target, keyDown: false) {
             up.flags = []; up.setIntegerValueField(.eventSourceUserData, value: remoteMarker)
-            up.post(tap: .cghidEventTap)
+            postRemoteEvent(up)
         }
         remoteHeldTarget = nil; remoteGate.reset()
     }
@@ -70,7 +70,7 @@ extension AppDelegate {
             // Only key identity, never characters; transient UI only, no persistent log.
             remoteLastEvent = "수신: 코드 \(code), 종류 \(event.type.rawValue), flags 0x\(String(event.flags.rawValue, radix: 16))"
         }
-        guard engine.active, engine.remoteEnabled else { return false }
+        guard engine.active, !engine.paused, !engine.sessionAway(), engine.remoteEnabled else { releaseRemoteKey(); return false }
         let trigger = engine.remoteTrigger
         let wasHeld = remoteGate.held
         guard let down = remoteGate.transition(type: event.type, code: code, flags: event.flags,
@@ -87,7 +87,7 @@ extension AppDelegate {
         remoteHeldTarget = down ? target : nil
         // Re-enter before native shortcut handling. The marker prevents a loop
         // even if the selected remote key equals the internal F-key.
-        mapped.post(tap: .cghidEventTap)
+        postRemoteEvent(mapped)
         if down { remoteReceived += 1 }
         return true
     }
@@ -114,8 +114,10 @@ extension AppDelegate {
         remoteSwitch.state = engine.remoteEnabled ? .on : .off
         remotePicker.selectItem(at: remoteTriggers.firstIndex { $0.code == engine.remoteTrigger.code } ?? 0)
         let ready = keyTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
-        remoteState.stringValue = !AXIsProcessTrusted() ? "접근성 권한이 필요합니다. 일반 설정에서 허용하세요."
+        remoteState.stringValue = !engine.accessibilityTrusted() ? "접근성 권한이 필요합니다. 일반 설정에서 허용하세요."
             : !engine.active ? "일반 설정의 활성화를 켜세요."
+            : engine.paused ? "일시정지 중입니다."
+            : engine.sessionAway() ? "세션 잠금 중에는 원격 입력을 처리하지 않습니다."
             : !engine.remoteEnabled ? "이벤트 기반 전환이 꺼져 있습니다."
             : !ready ? "키 이벤트 처리를 시작하지 못했습니다."
             : "이벤트 처리 중 · 전환 키 수신 \(remoteReceived)회"

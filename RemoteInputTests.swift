@@ -1,5 +1,6 @@
 import AppKit
 
+#if TESTS
 func runRemoteInputTests() {
     let option = remoteTriggers[0]
     func step(_ gate: inout RemoteKeyGate, _ type: CGEventType, _ code: Int64 = 61,
@@ -39,5 +40,54 @@ func runRemoteInputTests() {
     try! engine.shortcut(target: targets[6])
     featureCheck(try! engine.reconcile() == 0, "No physical keyboard is required for the reserved shortcut")
     featureCheck(Engine.ownsShortcut(shortcuts["60"], keyCode: 80))
-    print("PASS: remote modifiers and F13-F20, repeat/release ownership, shortcut preservation, no-HID preferences and shortcut")
+    engine.accessibilityTrusted = { true }
+    var away = false
+    engine.sessionAway = { away }
+    defaults.set("30064771302", forKey: "source")
+    defaults.set("F19", forKey: "target")
+    defaults.set(61, forKey: "remoteInputCode")
+    let owner = AppDelegate(engine: engine)
+    var posted: [CGEvent] = []
+    owner.postRemoteEvent = { posted.append($0) }
+    func event(_ type: CGEventType, _ code: CGKeyCode = 61, _ flags: CGEventFlags = []) -> CGEvent {
+        let result = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type == .keyDown)!
+        result.type = type; result.flags = flags
+        result.setIntegerValueField(.eventSourceUserData, value: 0)
+        return result
+    }
+    featureCheck(engine.defaultSources == [sources[1]] && engine.target.name == "F19", "Legacy saved keys still read")
+    let down = event(.flagsChanged, 61, CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40))
+    featureCheck(owner.handleRemoteInput(down) && owner.remoteReceived == 1 && posted.count == 1)
+    featureCheck(posted[0].type == .keyDown && posted[0].getIntegerValueField(.keyboardEventKeycode) == 80)
+    featureCheck(!owner.handleRemoteInput(posted[0]), "Own mapped F-key re-enters the native path only once")
+    let native = event(.keyDown, 80); native.setIntegerValueField(.eventSourceUserData, value: owner.nativePulseMarker)
+    featureCheck(!owner.handleRemoteInput(native), "Native switch pulse must not be mapped again")
+    engine.paused = true
+    featureCheck(!owner.handleRemoteInput(down) && posted.count == 2 && posted[1].type == .keyUp && !owner.remoteGate.held,
+        "Pausing releases an owned remote key and passes new keys through")
+    engine.paused = false
+    featureCheck(owner.handleRemoteInput(down) && owner.remoteReceived == 2)
+    away = true
+    featureCheck(!owner.handleRemoteInput(down) && posted.count == 4 && posted[3].type == .keyUp && !owner.remoteGate.held,
+        "Session lock releases ownership and blocks new mapping")
+    away = false
+    featureCheck(owner.handleRemoteInput(down))
+    owner.stopKeyTap()
+    featureCheck(posted.count == 6 && posted[5].type == .keyUp && owner.remoteHeldTarget == nil, "Tap teardown releases the mapped key")
+    defaults.set(false, forKey: "active")
+    featureCheck(!owner.handleRemoteInput(down) && !engine.active && engine.remoteEnabled && engine.remoteTrigger.code == 61,
+        "Existing disabled state and remote settings are preserved")
+    owner.remoteWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 390), styleMask: [], backing: .buffered, defer: false)
+    owner.remoteWindow?.orderFront(nil)
+    owner.remoteProbeUntil = Date().addingTimeInterval(15)
+    _ = owner.handleRemoteInput(down)
+    featureCheck(owner.remoteLastEvent.contains("코드 61"), "Diagnostics show key identity only")
+    let last = owner.remoteLastEvent
+    owner.remoteProbeUntil = .distantPast
+    _ = owner.handleRemoteInput(event(.keyDown, 0))
+    owner.refreshRemoteStatus()
+    featureCheck(owner.remoteLastEvent == last && owner.remoteDiagnostic.stringValue.contains("확인 종료"), "Expired diagnostics stop updating")
+    owner.remoteWindow?.orderOut(nil)
+    print("PASS: remote modifiers and F13-F20, repeat/release ownership, no-HID mapping, marker loops, pause/lock/tap teardown, legacy preferences and transient diagnostics")
 }
+#endif
