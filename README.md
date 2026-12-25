@@ -14,9 +14,9 @@
 
 </div>
 
-> 이 저장소는 [codingnoye/gksdud](https://github.com/codingnoye/gksdud) 공식 **2.3.0**에 NoMachine 원격 입력을 더한 포크입니다.
+> 이 저장소는 [codingnoye/gksdud](https://github.com/codingnoye/gksdud) 공식 main(2.3.0 이후 `f689c42`)에 **NoMachine 호환 모드**를 더한 포크입니다.
 > 공식판은 NoMachine으로 들어온 우측 `⌥` 같은 단일 키로 전환하지 못합니다. 설정 방법과 공식판과의 차이는 **[NoMachine 설정 가이드](docs/nomachine-windows.md)**를 보세요.
-> 아래 다운로드·Homebrew 설치는 공식 앱이라 원격 입력 기능이 없습니다. 이 포크는 직접 빌드하며, 공식판으로 덮어쓰지 않도록 앱 내 업데이트를 껐습니다.
+> 아래 다운로드·Homebrew 설치는 공식 앱이라 이 옵션이 없습니다. 이 포크는 직접 빌드하며, 공식판으로 덮어쓰지 않도록 앱 내 업데이트를 껐습니다.
 >
 > ```sh
 > GKSDUD_CHANNEL=stable GKSDUD_SIGN_MODE=ad-hoc bash build.sh

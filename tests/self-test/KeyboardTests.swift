@@ -663,7 +663,7 @@ func renderKeyboardUI(to directory: String) throws {
     let olderRelease = AppRelease(tag_name: "v8.9.0", html_url: "https://github.com/codingnoye/gksdud/releases/tag/v8.9.0", body: "## 요약\n- 이전 버전 항목입니다.", draft: false, prerelease: false)
     defaults.set(try JSONEncoder().encode([previewRelease, olderRelease]), forKey: "updates.cache")
     let delegate = AppDelegate(engine: engine)
-    // Exercise upstream update UI before checking source-fork protection below.
+    // The official update UI first; the fork's protection is checked below.
     delegate.sourceBuild = false
     delegate.updates = UpdateChecker(defaults: defaults, channel: .stable)
     delegate.buildWindow()
@@ -722,11 +722,6 @@ func renderKeyboardUI(to directory: String) throws {
         delegate.selectTab(0)
         try save(delegate.window.contentView!, "settings-\(name).png")
         try save(settings.window.contentView!, "keyboards-\(name).png")
-        if delegate.remoteWindow == nil { delegate.buildRemoteWindow() }
-        delegate.remoteWindow?.appearance = NSAppearance(named: appearance)
-        delegate.refreshRemoteStatus()
-        delegate.remoteDiagnostic.stringValue = "수신: 코드 61, 종류 12, flags 0x80040\n확인 종료 — 다시 확인하려면 버튼을 누르세요."
-        try save(delegate.remoteWindow!.contentView!, "remote-\(name).png")
     }
     precondition(delegate.tabButtons[5].contentTintColor == .controlAccentColor && delegate.tabButtons[0].contentTintColor == .controlAccentColor)
     precondition(delegate.tabButtons[1].contentTintColor == .secondaryLabelColor)
@@ -758,15 +753,10 @@ func renderKeyboardUI(to directory: String) throws {
     delegate.sourceBuild = true
     delegate.refreshUpdates()
     precondition(delegate.updateButton.isHidden && updateEntry.isHidden && !delegate.updateArrow
-        && !delegate.checkUpdateButton.isEnabled && !delegate.channelPicker.isEnabled)
-    precondition(delegate.updateStatus.stringValue.contains("원격 입력 지원 포크"))
+        && !delegate.checkUpdateButton.isEnabled && !delegate.channelPicker.isEnabled && delegate.updateStatus.stringValue.contains("NoMachine 지원 포크"))
     delegate.checkForUpdates(); delegate.performUpdate()
     precondition(!delegate.updates.checking && !delegate.installer.busy, "Source builds never check or install official releases")
-    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-        delegate.window.appearance = NSAppearance(named: appearance)
-        try save(delegate.window.contentView!, "fork-about-\(name).png")
-    }
-    print("PASS: source-fork update protection hides official installs and preserves the remote settings UI")
+    try save(delegate.window.contentView!, "fork-about.png")
     delegate.sourceBuild = false
     delegate.refreshUpdates()
     precondition(delegate.channelPicker.titleOfSelectedItem == "정식 릴리즈" && delegate.channelPicker.superview === delegate.checkUpdateButton.superview)
@@ -883,6 +873,18 @@ func renderKeyboardUI(to directory: String) throws {
         appSettings.window.appearance = NSAppearance(named: appearance)
         try save(appSettings.window.contentView!, "app-sources-\(name).png")
     }
+    // 실험실: a row a feature, its checkbox saving the setting.
+    let labs = delegate.labSettings
+    labs.refresh()
+    let labSwitch = descendants(labs.table.view(atColumn: 0, row: 0, makeIfNecessary: true)!).compactMap { $0 as? NSButton }.first!
+    precondition(labs.edit.isEnabled && labSwitch.state == .off)
+    labSwitch.performClick(nil)
+    precondition(engine.telegramEnter, "The checkbox saves the setting")
+    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        labs.window.appearance = NSAppearance(named: appearance)
+        try save(labs.window.contentView!, "labs-\(name).png")
+    }
+    delegate.setLab(.telegramEnter, on: false)
     // With the sources managed, the ones left on: Japanese is back, English turned off is not offered.
     defaults.set(true, forKey: "addedSources"); engine.disabledSources = [abc.id]
     delegate.addedSources.refresh(force: true)
@@ -1632,7 +1634,7 @@ func runPermissionTests() {
     delegate.buildWindow()
     delegate.updatePressAccess()
     let settings: [NSControl] = [delegate.enabled, delegate.login, delegate.showInMenuBar, delegate.iconPicker, delegate.iconCaseSwitch, delegate.picker,
-                                 delegate.advancedButton, delegate.longPressSwitch, delegate.escapeSwitch, delegate.backquoteSwitch, delegate.universalControlSwitch, delegate.remoteCommandSwitch, delegate.syncSettings.mode, delegate.addedSources.enable, delegate.appSourcesSettings.enable] + delegate.specialButtons
+                                 delegate.advancedButton, delegate.longPressSwitch, delegate.escapeSwitch, delegate.backquoteSwitch, delegate.universalControlSwitch, delegate.remoteCommandSwitch, delegate.noMachineSwitch, delegate.syncSettings.mode, delegate.addedSources.enable, delegate.appSourcesSettings.enable, delegate.labSettings.edit] + delegate.specialButtons
     precondition(settings.allSatisfy { !$0.isEnabled } && delegate.pressAccess.isEnabled, "Only the permission button is left")
     precondition(delegate.settingLabels.allSatisfy { $0.label.textColor == .disabledControlTextColor }, "Titles and hints dim too")
     delegate.picker.show([sources[0], sources[1]])

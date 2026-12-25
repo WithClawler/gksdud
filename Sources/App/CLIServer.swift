@@ -134,8 +134,10 @@ extension AppDelegate {
         case "backquote": return .bool(engine.swapBackquote)
         case "universal-control": return .bool(engine.universalControlCompat)
         case "remote-command": return .bool(engine.remoteCommand)
+        case "nomachine": return .bool(engine.noMachineCompat)
         case "sync": return .text(engine.syncMode.rawValue)
         case "remote-apps": return .list(remoteApps.list.map(\.bundleID).sorted())
+        case "telegram-enter": return .bool(engine.telegramEnter)
         case "added-sources": return .bool(engine.addedSourcesEnabled)
         case "app-sources": return .bool(appSourceRules.enabled)
         case "cycle": return .list(cycleOrder)
@@ -294,7 +296,7 @@ extension AppDelegate {
         case "icon-case": return flip(iconCaseSwitch, unless: "메뉴바에 표시를 켜야 쓸 수 있습니다.") { toggleIconCase() }
         case "update-badge": return flip(updateBadgeSwitch, unless: "메뉴바에 표시를 켜야 쓸 수 있습니다.") { toggleUpdateBadge() }
         case "update-channel":
-            guard !sourceBuild else { return "원격 입력 포크는 공식 업데이트를 쓰지 않습니다." }
+            guard !sourceBuild else { return "NoMachine 지원 포크는 공식 업데이트를 쓰지 않습니다." }
             guard channelPicker.isEnabled, let index = text.flatMap({ CLI.channelNames.firstIndex(of: $0) }) else { return "업데이트를 설치하는 중입니다." }
             channelPicker.selectItem(at: index); changeUpdateChannel()
         case "long-press": return flip(longPressSwitch) { toggleFeature(longPressSwitch) }
@@ -305,6 +307,7 @@ extension AppDelegate {
         case "backquote": return flip(backquoteSwitch) { toggleFeature(backquoteSwitch) }
         case "universal-control": return flip(universalControlSwitch) { toggleFeature(universalControlSwitch) }
         case "remote-command": return flip(remoteCommandSwitch) { toggleFeature(remoteCommandSwitch) }
+        case "nomachine": return flip(noMachineSwitch) { toggleFeature(noMachineSwitch) }
         case "sync":
             guard syncSettings.mode.isEnabled, let index = text.flatMap({ CLI.syncNames.firstIndex(of: $0) }) else { return accessibilityHint }
             syncSettings.mode.selectItem(at: index); syncSettings.changeMode()
@@ -315,6 +318,9 @@ extension AppDelegate {
             for app in apps.list where !wanted.contains(app.bundleID) { apps.remove(app.bundleID) }
             for id in wanted where !apps.list.contains(where: { $0.bundleID == id }) { apps.add(RemoteApp(bundleID: id, name: foundAppNames[id] ?? id)) }
             remoteAppsSettings.refresh()
+        case "telegram-enter":
+            guard trusted else { return accessibilityHint }
+            setLab(.telegramEnter, on: on)
         case "icon":
             guard iconPicker.isEnabled, let index = text.flatMap({ CLI.iconNames.firstIndex(of: $0) }) else { return accessibilityHint }
             iconPicker.selectItem(at: index); changeIconStyle()

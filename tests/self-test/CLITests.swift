@@ -74,8 +74,12 @@ func runCommandTests() {
         && run("toggle", "shift-space-guard").exit == CLI.Exit.ok && engine.shiftSpaceGuard, "The Shift + Space guard is on until turned off")
     precondition(run("get", "universal-control").text == "off" && run("set", "universal-control=on").exit == CLI.Exit.ok && engine.universalControlCompat
         && delegate.universalControlSwitch.state == .on && run("toggle", "universal-control").exit == CLI.Exit.ok && !engine.universalControlCompat)
+    precondition(run("get", "telegram-enter").text == "off" && run("set", "telegram-enter=on").exit == CLI.Exit.ok && engine.telegramEnter
+        && run("toggle", "telegram-enter").exit == CLI.Exit.ok && !engine.telegramEnter)
     precondition(run("get", "remote-command").text == "off" && run("set", "remote-command=on").exit == CLI.Exit.ok && engine.remoteCommand
         && delegate.remoteCommandSwitch.state == .on && run("toggle", "remote-command").exit == CLI.Exit.ok && !engine.remoteCommand)
+    precondition(run("get", "nomachine").text == "off" && run("set", "nomachine=on").exit == CLI.Exit.ok && engine.noMachineCompat
+        && delegate.noMachineSwitch.state == .on && run("toggle", "nomachine").exit == CLI.Exit.ok && !engine.noMachineCompat)
     precondition(run("get", "sync").text == "off" && run("set", "sync=remote").exit == CLI.Exit.ok && engine.syncMode == .remote
         && delegate.syncSettings.mode.indexOfSelectedItem == 1)
     precondition(run("set", "sync=sometimes").exit != CLI.Exit.ok && run("set", "sync=off").exit == CLI.Exit.ok && engine.syncMode == .off)
