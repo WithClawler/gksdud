@@ -132,9 +132,16 @@ extension AppDelegate {
         return engine.sourceKeyTargets[key].map { Int64($0.keyCode) }.flatMap { takesSourceKey($0) ? $0 : nil }
     }
     func mapNoMachineKey(_ event: CGEvent) {
-        guard engine.noMachineCompat || !rightModifiers.held.isEmpty, [.keyDown, .keyUp, .flagsChanged].contains(event.type) else { return }
+        guard engine.noMachineCompat || !rightModifiers.held.isEmpty else { noMachineSource = nil; return }
         let pid = pid_t(event.getIntegerValueField(.eventSourceUnixProcessID))
-        if pid != 0 && noMachineSenders.contains(pid) { rightModifiers.apply(to: event, target: mappedCode) }
+        guard pid != 0 && noMachineSenders.contains(pid) else { noMachineSource = nil; return }
+        noMachineSource = event.getIntegerValueField(.eventSourceStateID)
+        if [.keyDown, .keyUp, .flagsChanged].contains(event.type) { rightModifiers.apply(to: event, target: mappedCode) }
+    }
+    // NoMachine takes a key with any other source for someone typing at this Mac: it lets go of the remote keys and drops
+    // everything typed remotely for two seconds. While its keys are the ones coming in, a switch carries their source.
+    func adoptNoMachineSource(_ event: CGEvent) {
+        if let noMachineSource { event.setIntegerValueField(.eventSourceStateID, value: noMachineSource) }
     }
     var remoteApps: RemoteApps { RemoteApps(defaults: engine.defaults) }
     // The app in front sends this Mac's keys to another machine.
