@@ -55,6 +55,7 @@ enum CLI {
         Setting(name: "escape", kind: .bool, title: "ESC 누를 시 영소문자로 변경"),
         Setting(name: "universal-control", kind: .bool, title: "유니버설 컨트롤 호환 모드"),
         Setting(name: "remote-command", kind: .bool, title: "Parsec ⌘ 호환 모드"),
+        Setting(name: "nomachine", kind: .bool, title: "NoMachine 호환 모드"),
         Setting(name: "sync", kind: .choice(syncNames), title: "Tailscale로 입력 소스 동기화 (끔, 원격 조작 중, 항상)"),
         Setting(name: "remote-apps", kind: .apps, title: "원격 프로그램 목록 (원격 조작 중 동기화할 앱)"),
         Setting(name: "telegram-enter", kind: .bool, title: "텔레그램 한글 조합중 Enter 보정 (실험실)"),

@@ -134,6 +134,7 @@ extension AppDelegate {
         case "backquote": return .bool(engine.swapBackquote)
         case "universal-control": return .bool(engine.universalControlCompat)
         case "remote-command": return .bool(engine.remoteCommand)
+        case "nomachine": return .bool(engine.noMachineCompat)
         case "sync": return .text(engine.syncMode.rawValue)
         case "remote-apps": return .list(remoteApps.list.map(\.bundleID).sorted())
         case "telegram-enter": return .bool(engine.telegramEnter)
@@ -305,6 +306,7 @@ extension AppDelegate {
         case "backquote": return flip(backquoteSwitch) { toggleFeature(backquoteSwitch) }
         case "universal-control": return flip(universalControlSwitch) { toggleFeature(universalControlSwitch) }
         case "remote-command": return flip(remoteCommandSwitch) { toggleFeature(remoteCommandSwitch) }
+        case "nomachine": return flip(noMachineSwitch) { toggleFeature(noMachineSwitch) }
         case "sync":
             guard syncSettings.mode.isEnabled, let index = text.flatMap({ CLI.syncNames.firstIndex(of: $0) }) else { return accessibilityHint }
             syncSettings.mode.selectItem(at: index); syncSettings.changeMode()

@@ -53,6 +53,49 @@ func runRemoteTests() {
     delegate.noteRemoteInput(key(pid: 0), type: .flagsChanged); precondition(delegate.remoteControlled, "A lock set by software changes the modifiers too")
     delegate.noteRemoteInput(key(pid: 0), type: .keyDown); precondition(!delegate.remoteControlled, "This Mac's keyboard ends it")
 
+    // NoMachine posts either side of a modifier with the left one's key code; the flags tell the side.
+    let node = "/Applications/NoMachine.app/Contents/Frameworks/bin/nxnode.bin"
+    delegate.noMachineSenders = RemoteSenders(RemoteSenders.noMachine, path: { [7: "/Applications/Parsec.app/Contents/MacOS/parsecd", 9: node][$0] })
+    let right = CGEventFlags(rawValue: 0x80060), left = CGEventFlags(rawValue: 0x80020), f19 = Int64(engine.target.keyCode)
+    func posted(_ code: Int, down: Bool = true, _ flags: CGEventFlags = [], pid: Int64 = 9) -> CGEvent {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)!
+        event.flags = flags; event.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
+        delegate.mapNoMachineKey(event); return event
+    }
+    func code(_ event: CGEvent) -> Int64 { event.getIntegerValueField(.keyboardEventKeycode) }
+    engine.defaultSources = [sources[1]]
+    precondition(!engine.noMachineCompat && posted(kVK_Option, right).type == .flagsChanged, "Off until chosen")
+    defaults.set(true, forKey: "noMachineCompat")
+    precondition(!delegate.watchesRemoteInput, "It has no part in syncing")
+    var event = posted(kVK_Option, right)
+    precondition(event.type == .keyDown && code(event) == f19 && event.flags == .maskSecondaryFn, "The right Option is the mapped F-key")
+    precondition(nativeSwitchPulse(from: event, marker: 1)?.0.flags == .maskSecondaryFn, "It switches as a mapped key does")
+    event = posted(kVK_Option, right); precondition(event.type == .flagsChanged && event.flags.isEmpty, "A repeat is no press")
+    event = posted(kVK_ANSI_A, right); precondition(event.type == .keyDown && event.flags.isEmpty, "A key typed before the release is typed plain")
+    event = posted(kVK_ANSI_A, right, pid: 7); precondition(event.flags == right, "Another sender's keys keep theirs")
+    defaults.set(false, forKey: "noMachineCompat")
+    event = posted(kVK_Option, down: false); precondition(event.type == .keyUp && code(event) == f19, "The release follows its press")
+    precondition(posted(kVK_Option, down: false).type == .flagsChanged && delegate.rightModifiers.held.isEmpty)
+    defaults.set(true, forKey: "noMachineCompat")
+    precondition(posted(kVK_Option, right).type == .keyDown && posted(kVK_Option, down: false, CGEventFlags(rawValue: 0x40)).type == .keyUp
+        && posted(kVK_Option, right).type == .keyDown && posted(kVK_Option, down: false).type == .keyUp, "A side left behind does not hold the key down")
+    precondition(posted(kVK_Option, left).type == .flagsChanged && posted(kVK_Option, right, pid: 7).type == .flagsChanged
+        && posted(kVK_Option, right, pid: 0).type == .flagsChanged, "The left Option, Parsec's and this Mac's own stay modifiers")
+    precondition(posted(kVK_Command, CGEventFlags(rawValue: 0x100010)).type == .flagsChanged && posted(kVK_ANSI_A, right).flags == right, "So does one that is no Korean/English key")
+    engine.defaultSources = [sources[0], sources[3]]
+    for (key, flags) in [(kVK_Command, UInt64(0x100010)), (kVK_Control, 0x42000)] {
+        precondition(posted(key, CGEventFlags(rawValue: flags)).type == .keyDown && code(posted(key, down: false)) == f19, "The other right modifiers")
+    }
+    engine.sessionAway = { true }
+    precondition(posted(kVK_Command, CGEventFlags(rawValue: 0x100010)).type == .flagsChanged, "On the lock screen no key switches")
+    engine.sessionAway = { false }
+    // A source's own key goes to that source's F-key.
+    defaults.set(true, forKey: "addedSources"); engine.sourceKeys = ["com.example.source": sources[1]]
+    event = posted(kVK_Option, right)
+    precondition(event.type == .keyDown && code(event) == engine.sourceKeyTargets[sources[1]].map { Int64($0.keyCode) } && code(event) != f19)
+    _ = posted(kVK_Option, down: false)
+    defaults.set(false, forKey: "addedSources"); defaults.set(false, forKey: "noMachineCompat")
+
     // The apps this Mac types on another machine with.
     let apps = delegate.remoteApps, parsec = RemoteApps.initial[0]
     var front: String? = parsec.bundleID
@@ -71,6 +114,6 @@ func runRemoteTests() {
     apps.remove(other.bundleID); front = universalControlID
     precondition(apps.list.isEmpty && delegate.remoteControlling, "An emptied list stays empty")
     defaults.set(Data("bad-data".utf8), forKey: "sync.apps"); precondition(apps.list == [parsec])
-    print("PASS: lone Command press, hold, interruption and other modifiers, remote senders looked up once, remote input noticed and ended, remote apps listed")
+    print("PASS: lone Command press, hold, interruption and other modifiers, remote senders looked up once, remote input noticed and ended, NoMachine's right modifiers mapped, remote apps listed")
 }
 #endif

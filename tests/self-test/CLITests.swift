@@ -78,6 +78,8 @@ func runCommandTests() {
         && run("toggle", "telegram-enter").exit == CLI.Exit.ok && !engine.telegramEnter)
     precondition(run("get", "remote-command").text == "off" && run("set", "remote-command=on").exit == CLI.Exit.ok && engine.remoteCommand
         && delegate.remoteCommandSwitch.state == .on && run("toggle", "remote-command").exit == CLI.Exit.ok && !engine.remoteCommand)
+    precondition(run("get", "nomachine").text == "off" && run("set", "nomachine=on").exit == CLI.Exit.ok && engine.noMachineCompat
+        && delegate.noMachineSwitch.state == .on && run("toggle", "nomachine").exit == CLI.Exit.ok && !engine.noMachineCompat)
     precondition(run("get", "sync").text == "off" && run("set", "sync=remote").exit == CLI.Exit.ok && engine.syncMode == .remote
         && delegate.syncSettings.mode.indexOfSelectedItem == 1)
     precondition(run("set", "sync=sometimes").exit != CLI.Exit.ok && run("set", "sync=off").exit == CLI.Exit.ok && engine.syncMode == .off)

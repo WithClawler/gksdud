@@ -208,6 +208,9 @@ extension AppDelegate {
         remoteCommandSwitch.target = self; remoteCommandSwitch.action = #selector(toggleFeature(_:))
         remote.addArrangedSubview(remoteCommandSwitch)
         hint("Parsec으로 원격 접속 중 ⌘로 전환합니다.(구조적으로 좌우 구분이 없습니다.) 원격 기기에서 켜 주세요.", in: remote)
+        noMachineSwitch.target = self; noMachineSwitch.action = #selector(toggleFeature(_:))
+        remote.addArrangedSubview(noMachineSwitch)
+        hint("NoMachine으로 원격 접속 중 한영 키로 고른 우측 ⌘·⌥(Alt)·⌃로 전환합니다. 원격 기기에서 켜 주세요.", in: remote)
         universalControlSwitch.target = self; universalControlSwitch.action = #selector(toggleFeature(_:))
         remote.addArrangedSubview(universalControlSwitch)
         hint("유니버설 컨트롤로 사용시 전환이 잘 안된다면, 원격 기기에서 켜 주세요.", in: remote)
@@ -411,6 +414,9 @@ extension AppDelegate {
         remoteCommandSwitch.state = trusted && engine.remoteCommand ? .on : .off
         remoteCommandSwitch.isEnabled = trusted
         remoteCommandSwitch.toolTip = trusted ? nil : accessibilityHint
+        noMachineSwitch.state = trusted && engine.noMachineCompat ? .on : .off
+        noMachineSwitch.isEnabled = trusted
+        noMachineSwitch.toolTip = trusted ? nil : accessibilityHint
         universalControlSwitch.toolTip = trusted ? nil : accessibilityHint
         pressAccess.toolTip = trusted && engine.active && !ready ? "권한 반영을 기다리는 중입니다. 계속 전환되지 않으면 앱을 다시 실행하세요."
             : "키를 누르는 순간 전환하려면 접근성 권한이 필요합니다."
@@ -419,7 +425,8 @@ extension AppDelegate {
     @objc func toggleFeature(_ sender: NSButton) {
         let keys: [NSButton: String] = [longPressSwitch: "longPressCapsLock",
             preserveCapsSwitch: "preserveCapsLock", koreanCapsSwitch: "koreanCapsLock", escapeSwitch: "escapeToEnglish",
-            backquoteSwitch: "swapBackquote", universalControlSwitch: "universalControlCompat", remoteCommandSwitch: "remoteCommand"]
+            backquoteSwitch: "swapBackquote", universalControlSwitch: "universalControlCompat", remoteCommandSwitch: "remoteCommand",
+            noMachineSwitch: "noMachineCompat"]
         guard let key = keys[sender] else { return }
         cancelLongPress()
         switchErrors[sender] = nil

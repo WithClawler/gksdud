@@ -78,7 +78,7 @@ extension AppDelegate {
         releaseHeldKeys()
         keyTapSource = nil; keyTap = nil; pressGate.held.removeAll(); nativeRemote = NativeRemoteGate(); spaceGate = SpaceComboGate()
         sourceKeyGate.held.removeAll(); observedCaps = nil; backquote.reset(); loneCommand = LoneCommandGate(); remoteControlled = false
-        telegramComposition.reset()
+        rightModifiers = RightModifierMapping(); telegramComposition.reset()
     }
     func ensureKeyTap() {
         defer { updateRemoteHold() }
@@ -105,6 +105,9 @@ extension AppDelegate {
                 }
                 // Keys this app posts again, such as ones held while a switch landed, act only once.
                 let ours = event.getIntegerValueField(.eventSourceUserData) == owner.nativePulseMarker
+                // From here on a right modifier NoMachine posts is the F-key a mapped keyboard sends.
+                if !ours { owner.mapNoMachineKey(event) }
+                let type = event.type
                 if !ours && owner.sourceDiscardedKeys.consumes(event) { return nil }
                 if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { owner.sourceMouseDown(); owner.telegramComposition.reset() }
                 if !ours && type != .keyUp && owner.watchesRemoteInput { owner.noteRemoteInput(event, type: type) }

@@ -168,6 +168,8 @@ final class Engine {
     var universalControlCompat: Bool { defaults.bool(forKey: "universalControlCompat") }
     // Command alone from a remote desktop keyboard is the Korean/English key.
     var remoteCommand: Bool { defaults.bool(forKey: "remoteCommand") }
+    // A right modifier NoMachine posts is the Korean/English key, or a source's, when it is one on a keyboard here.
+    var noMachineCompat: Bool { defaults.bool(forKey: "noMachineCompat") }
     var syncMode: SyncMode { defaults.string(forKey: "sync").flatMap(SyncMode.init) ?? .off }
     var telegramEnter: Bool { defaults.bool(forKey: "telegramEnter") }
     // A Caps Lock chosen as a Korean/English key reaches macOS as the reserved F-key, never as Caps Lock; so does a source's key.

@@ -3,7 +3,8 @@ import Carbon
 import UniformTypeIdentifiers
 
 // Remote desktop. Parsec's host types with events parsecd posts: a modifier comes as a flags change with no key code and
-// no side, so a right Command mapped nowhere on the client arrives as plain Command.
+// no side, so a right Command mapped nowhere on the client arrives as plain Command. NoMachine's nxnode.bin posts keys too,
+// modifiers with their side; no keyboard sends them, so no keyboard's mapping changes them.
 
 // The apps that send this Mac's keys to another machine: the ones listed, Parsec to begin with, and Universal Control,
 // which is no app to pick.
@@ -43,19 +44,20 @@ struct RemoteApps {
 // The processes whose posted keys are another machine's keyboard, each looked up once by its path. macOS has a parsecd
 // of its own, which has nothing to do with Parsec.
 struct RemoteSenders {
-    static let names: Set<String> = ["parsecd"]
+    static let parsec: Set<String> = ["parsecd"], noMachine: Set<String> = ["nxnode.bin"]
+    let names: Set<String>
     var path: (pid_t) -> String?
     private var known: [pid_t: Bool] = [:]
     // Written out: with a private property, older compilers keep the memberwise one private.
-    init(path: @escaping (pid_t) -> String? = RemoteSenders.executable) { self.path = path }
+    init(_ names: Set<String> = RemoteSenders.parsec, path: @escaping (pid_t) -> String? = RemoteSenders.executable) { self.names = names; self.path = path }
     static func executable(_ pid: pid_t) -> String? {
         var path = [CChar](repeating: 0, count: 4096)
         return proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? String(cString: path) : nil
     }
-    static func sends(_ path: String) -> Bool { !path.hasPrefix("/System/") && names.contains((path as NSString).lastPathComponent) }
+    private func sends(_ path: String) -> Bool { !path.hasPrefix("/System/") && names.contains((path as NSString).lastPathComponent) }
     mutating func contains(_ pid: pid_t) -> Bool {
         if let found = known[pid] { return found }
-        let found = path(pid).map(Self.sends) ?? false
+        let found = path(pid).map { sends($0) } ?? false
         // Process IDs come around again, though not while the few seen here are remembered.
         if known.count > 64 { known.removeAll() }
         known[pid] = found
@@ -82,7 +84,58 @@ struct LoneCommandGate {
     mutating func interrupt() { start = nil }
 }
 
+// The right modifiers as NoMachine posts them: with the left one's key code, and the side only in the flags, where the left
+// one can come along. A release has neither the modifier nor the side. Caps Lock comes with the lock changed already.
+struct RightModifier {
+    let key: UInt64
+    let code: Int64
+    // What a press has, and all that goes with the modifier.
+    let press: CGEventFlags, every: CGEventFlags
+    init(_ key: UInt64, code: Int, flag: CGEventFlags, left: UInt64, right: UInt64) {
+        self.key = key; self.code = Int64(code)
+        press = flag.union(CGEventFlags(rawValue: right)); every = press.union(CGEventFlags(rawValue: left))
+    }
+    static let all = [RightModifier(sources[0], code: kVK_Command, flag: .maskCommand, left: 0x08, right: 0x10),
+                      RightModifier(sources[1], code: kVK_Option, flag: .maskAlternate, left: 0x20, right: 0x40),
+                      RightModifier(sources[3], code: kVK_Control, flag: .maskControl, left: 0x01, right: 0x2000)]
+}
+
+// Turns such a modifier into the F-key a keyboard's mapping makes of it, so the tap takes both alike. Decided at the press;
+// the release follows it, and the keys typed meanwhile lose the modifier, as they would with a mapped key held.
+struct RightModifierMapping {
+    private(set) var held: [UInt64: Int64] = [:]
+    // `target` is asked only for a new press, and gives nil for a modifier that stays one.
+    mutating func apply(to event: CGEvent, target: (UInt64) -> Int64?) {
+        for modifier in RightModifier.all {
+            let down = event.flags.contains(modifier.press)
+            var code: Int64?
+            if event.type == .flagsChanged && event.getIntegerValueField(.keyboardEventKeycode) == modifier.code {
+                if !down { code = held.removeValue(forKey: modifier.key) }
+                else if held[modifier.key] == nil { code = target(modifier.key); held[modifier.key] = code }
+            }
+            guard code != nil || held[modifier.key] != nil else { continue }
+            event.flags.remove(modifier.every)
+            if let code {
+                event.type = down ? .keyDown : .keyUp
+                event.setIntegerValueField(.keyboardEventKeycode, value: code)
+                event.flags.insert(.maskSecondaryFn)
+            }
+        }
+    }
+}
+
 extension AppDelegate {
+    // The F-key a keyboard using Default's keys has `key` mapped to, a posted key naming no keyboard with keys of its own.
+    func mappedCode(_ key: UInt64) -> Int64? {
+        guard engine.noMachineCompat, engine.active, !engine.sessionAway() else { return nil }
+        if engine.mappedSources.contains(key) { return Int64(engine.target.keyCode) }
+        return engine.sourceKeyTargets[key].map { Int64($0.keyCode) }.flatMap { takesSourceKey($0) ? $0 : nil }
+    }
+    func mapNoMachineKey(_ event: CGEvent) {
+        guard engine.noMachineCompat || !rightModifiers.held.isEmpty, [.keyDown, .keyUp, .flagsChanged].contains(event.type) else { return }
+        let pid = pid_t(event.getIntegerValueField(.eventSourceUnixProcessID))
+        if pid != 0 && noMachineSenders.contains(pid) { rightModifiers.apply(to: event, target: mappedCode) }
+    }
     var remoteApps: RemoteApps { RemoteApps(defaults: engine.defaults) }
     // The app in front sends this Mac's keys to another machine.
     var remoteControlling: Bool { remoteFront() }
