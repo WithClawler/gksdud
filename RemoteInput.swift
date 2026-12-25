@@ -14,6 +14,10 @@ let remoteTriggers = [
     RemoteTrigger(name: "우측 Control ⌃", code: 62, modifier: .maskControl, sideMask: 0x2000)
 ] + targets.map { RemoteTrigger(name: $0.name, code: Int64($0.keyCode), modifier: [], sideMask: 0) }
 
+// macOS's F-key shortcut matches only with the function-key flags a new F-key event carries; without them the switch is
+// posted but nothing changes. Held modifiers are left out.
+func functionKeyFlags(_ flags: CGEventFlags) -> CGEventFlags { flags.intersection([.maskSecondaryFn, .maskNumericPad]) }
+
 struct RemoteKeyGate {
     private(set) var held = false
     // nil passes through; true/false maps a down/up to the internal F-key.
@@ -56,7 +60,7 @@ extension Engine {
 extension AppDelegate {
     func releaseRemoteKey() {
         if let target = remoteHeldTarget, let up = CGEvent(keyboardEventSource: nil, virtualKey: target, keyDown: false) {
-            up.flags = []; up.setIntegerValueField(.eventSourceUserData, value: remoteMarker)
+            up.flags = functionKeyFlags(up.flags); up.setIntegerValueField(.eventSourceUserData, value: remoteMarker)
             postRemoteEvent(up)
         }
         remoteHeldTarget = nil; remoteGate.reset()
@@ -83,7 +87,7 @@ extension AppDelegate {
         guard let mapped = CGEvent(keyboardEventSource: nil, virtualKey: target, keyDown: down) else {
             remoteGate.reset(); remoteHeldTarget = nil; return false
         }
-        mapped.flags = []; mapped.setIntegerValueField(.eventSourceUserData, value: remoteMarker)
+        mapped.flags = functionKeyFlags(mapped.flags); mapped.setIntegerValueField(.eventSourceUserData, value: remoteMarker)
         remoteHeldTarget = down ? target : nil
         // Re-enter before native shortcut handling. The marker prevents a loop
         // even if the selected remote key equals the internal F-key.
@@ -108,7 +112,7 @@ extension AppDelegate {
         ensureKeyTap(); refreshRemoteStatus()
     }
     @objc func openRemoteGuide() {
-        NSWorkspace.shared.open(URL(string: "https://github.com/doctor-clawler/gksdud/blob/main/docs/nomachine-windows.md")!)
+        NSWorkspace.shared.open(URL(string: "https://github.com/WithClawler/gksdud/blob/main/docs/nomachine-windows.md")!)
     }
     func refreshRemoteStatus() {
         remoteSwitch.state = engine.remoteEnabled ? .on : .off

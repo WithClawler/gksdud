@@ -42,6 +42,9 @@ sudo ln -sf /Applications/gksdud.app/Contents/Helpers/gksdud /usr/local/bin/gksd
 | `source [<입력 소스>]` | 입력 소스 전환. 생략하면 현재 입력 소스 출력 |
 | `sources` | 켜져 있는 입력 소스 목록 (`*`가 현재) |
 | `keyboards` | 키보드 목록과 키보드별 설정 |
+| `devices` | 동기화 기기 목록 |
+| `pair [<기기>]` | 페어링 열기. 기기를 적으면 페어링 요청, 요청해 온 기기면 수락 |
+| `unpair <기기>` | 페어링 해제 |
 | `start`, `quit` | 앱 실행/종료 |
 | `help [settings]`, `version` | 도움말, 설정 목록, 버전 |
 
@@ -49,7 +52,7 @@ sudo ln -sf /Applications/gksdud.app/Contents/Helpers/gksdud /usr/local/bin/gksd
 | --- | --- |
 | `-j`, `--json` | JSON으로 출력 |
 | `-f`, `--force` | 설정 창에서 확인을 묻는 변경도 진행 |
-| `-w`, `--wait` | `source` 전환이 끝날 때까지 대기 (최대 1초) |
+| `-w`, `--wait` | `source` 전환(최대 1초), `pair` 페어링(최대 1분)이 끝날 때까지 대기 |
 | `--no-alert` | 오류를 창으로 띄우지 않고 결과로만 출력 |
 
 ### 일시정지와 끄기
@@ -75,8 +78,21 @@ gksdud source             # 현재 입력 소스 ID
 
 - gksdud가 켜져 있으면 한영 키와 같은 방식(시스템의 이전 입력 소스 단축키)으로 전환합니다. 일본어·중국어 같은 입력기도 쓰고 있는 앱에 바로 반영됩니다. 일시정지 중에도 됩니다.
 - gksdud가 꺼져 있으면 입력 소스를 직접 선택합니다. 이 경우 입력기는 바로 반영되지 않을 수 있습니다.
-- 입력 소스 추가를 쓰지 않을 때 `source`로 한국어나 영어로 바꾸면, 이후 한영 키는 한국어↔영어로 전환됩니다. 다른 입력 소스로 바꾸면 한영 키로 원래 입력 소스로 돌아옵니다.
+- 다국어 및 추가 입력 소스 관리를 쓰지 않을 때 `source`로 한국어나 영어로 바꾸면, 이후 한영 키는 한국어↔영어로 전환됩니다. 다른 입력 소스로 바꾸면 한영 키로 원래 입력 소스로 돌아옵니다.
 - 전환 요청만 보내고 바로 끝납니다. 전환 직후 글자를 입력하는 스크립트라면 `--wait`를 붙여 주세요.
+
+### 동기화 기기
+
+```sh
+gksdud pair               # 2분 동안 페어링 열기 (기기 설정 창을 연 것과 같음)
+gksdud pair "MacBook Air" # 찾은 기기에 페어링 요청, 요청해 온 기기면 수락
+gksdud pair mini --wait   # 페어링될 때까지 대기
+gksdud devices            # 기기 목록과 상태 (페어링을 연 동안에는 찾은 기기도)
+gksdud unpair mini        # 페어링 해제
+```
+
+- 두 Mac 모두 페어링을 열어야(`gksdud pair` 또는 기기 설정 창) 서로 찾습니다. 한쪽이 요청하면 다른 쪽에서 수락하고, 양쪽이 서로 요청하면 수락 없이 페어링됩니다.
+- `<기기>`는 `gksdud devices`의 ID 앞부분(4자 이상), 이름, 이름 일부입니다.
 
 ## 설정
 
@@ -88,36 +104,48 @@ gksdud source             # 현재 입력 소스 ID
 | `paused` | `on`, `off` | (CLI 전용) 일시정지 |
 | `login` | `on`, `off` | 로그인 시 시작 |
 | `keys` | `<키>,...` | 한영 키 |
-| `target` | `F13` ~ `F20` | 고급 설정 → 내부 전환 키 |
+| `target` | `F13` ~ `F19` | 고급 설정 → 내부 전환 키 |
 | `keyboard-default` | `on`, `off` | 고급 설정 → 기본값 |
+| `shift-space-guard` | `on`, `off` | 고급 설정 → Shift + Space 보정 |
 | `menubar` | `on`, `off` | 메뉴바에 표시 |
 | `replace-input-menu` | `on`, `off` | Mac 입력기 아이콘 대체 |
 | `icon-case` | `on`, `off` | 대소문자를 영문 아이콘에 반영 |
 | `icon` | `dud`, `a`, `ko-en`, `character` | 메뉴바 아이콘 |
+| `update-badge` | `on`, `off` | 업데이트 가능 표시 |
 | `long-press` | `on`, `off` | 길게 눌러 대소문자 전환 |
 | `preserve-case` | `on`, `off` | 한영 전환시 대소문자 보존 |
 | `korean-caps-lock` | `on`, `off` | 한글 상태에서도 Caps Lock으로 대소문자 전환 |
 | `special-chars` | `off`, `english`, `block` | 특수문자 (끔, 영어처럼 특수문자 입력, Option 문자 입력 차단) |
-| `added-sources` | `on`, `off` | 입력 소스 추가 → 활성화 |
-| `added-mode` | `cycle`, `separate` | 입력 소스 추가 → 전환 방식 (순회, 분리) |
-| `cycle` | `<입력 소스>,...` | 입력 소스 추가 → 순서 |
-| `separate-key` | `<키>`, `none` | 입력 소스 추가 → 전환 키 |
-| `separate-source` | `<입력 소스>`, `none` | 입력 소스 추가 → 입력 소스 |
-| `compatibility` | `on`, `off` | 입력 소스 추가 → 호환성 모드 |
+| `backquote` | `on`, `off` | 한글 상태에서 ₩와 ` 반전 |
+| `added-sources` | `on`, `off` | 다국어 및 추가 입력 소스 관리 → 활성화 |
+| `cycle` | `<입력 소스>,...` | 입력 소스 설정 → 한영 키로 순환과 순서 |
+| `source-key-return` | `on`, `off` | 입력 소스 설정 → 전용 전환 키를 한 번 더 누를 시 직전 입력 소스로 전환 |
+| `compatibility` | `on`, `off` | 입력 소스 설정 → 호환성 모드 |
+| `app-sources` | `on`, `off` | 앱 포커스 시 입력 소스 전환 → 활성화 |
 | `escape` | `on`, `off` | ESC 누를 시 영소문자로 변경 |
+| `universal-control` | `on`, `off` | 유니버설 컨트롤 호환 모드 |
+| `remote-command` | `on`, `off` | Parsec ⌘ 호환 모드 |
+| `sync` | `off`, `remote`, `always` | Tailscale로 동기화 (끔, 원격 조작 중, 항상) |
+| `remote-apps` | `<앱>,...` | Tailscale로 동기화 → 원격 프로그램 목록 |
+| `update-channel` | `stable`, `prerelease`, `canary` | gksdud 탭 → 업데이트 채널 |
 | `keyboard.<키보드>.mode` | `on`, `default`, `off` | 고급 설정 → 키보드별 적용 |
 | `keyboard.<키보드>.keys` | `<키>,...`, `default` | 고급 설정 → 키보드별 한영 키 |
+| `source.<입력 소스>.enabled` | `on`, `off` | 입력 소스 설정 → 활성화 |
+| `source.<입력 소스>.key` | `<키>`, `none` | 입력 소스 설정 → 전용 전환 키 |
+| `source.<입력 소스>.internal-key` | `auto`, `F13` ~ `F20` | 입력 소스 설정 → 내부 키 |
 
-- `<키>`: `right-command`, `right-option`, `caps-lock`, `right-control`, `ctrl-space`, `cmd-space`, `opt-space`, `shift-space`. 키보드별 한영 키는 앞의 네 개(단일키)만 가능합니다.
+- `<키>`: `right-command`, `right-option`, `caps-lock`, `right-control`, `ctrl-space`, `cmd-space`, `opt-space`, `shift-space`.
 - `<키보드>`: `gksdud keyboards`에 나오는 ID 앞부분(4자 이상), 이름, 이름 일부. `*`는 모든 키보드입니다. 이름이 같은 키보드는 함께 바뀝니다. 이름에 공백이 있으면 전체를 따옴표로 감싸 주세요: `"keyboard.Magic Keyboard.mode=off"`
-- `<입력 소스>`: `gksdud sources`의 ID, 이름, ID 끝부분이나 일부. `ko`·`en`은 최근에 쓴 한국어·영어 입력 소스입니다.
+- `<입력 소스>`: `gksdud sources`의 ID, 이름, ID 끝부분이나 일부. `ko`·`en`은 최근에 쓴 한국어·영어 입력 소스입니다. 같은 언어의 입력 소스가 여럿이면 ID로 지정하세요.
+- `<앱>`: 번들 ID(`tv.parsec.www`) 또는 앱 경로(`/Applications/Parsec.app`). 목록에 있는 앱은 이름으로도 지정합니다.
 - on/off 대신 `true`/`false`, `yes`/`no`, `1`/`0`도 가능합니다.
 
 ```sh
 gksdud set keys=right-command,caps-lock      # 한영 키 두 개
 gksdud set keys+=shift-space                  # 하나 추가
 gksdud set keys-=caps-lock                    # 하나 제거
-gksdud set added-sources=on added-mode=cycle cycle=ko,ABC,Japanese
+gksdud set added-sources=on cycle=ko,ABC,Japanese
+gksdud set source.com.apple.inputmethod.SCIM.ITABC.key=right-option
 gksdud set "keyboard.Magic Keyboard.mode=off"
 gksdud set 'keyboard.*.keys=default'       # *는 셸이 해석하지 않게 따옴표로
 ```
@@ -126,9 +154,9 @@ gksdud set 'keyboard.*.keys=default'       # *는 셸이 해석하지 않게 따
 
 - 적은 순서대로 적용합니다. 다른 설정이 먼저 필요한 항목(예: `preserve-case`가 켜져 있어야 하는 `korean-caps-lock`)은 나머지를 적용한 뒤 다시 시도하니, 순서는 신경 쓰지 않아도 됩니다.
 - 알 수 없는 설정, 형식이 틀린 값, 없는 키보드나 입력 소스가 하나라도 있으면 아무것도 바꾸지 않습니다. (종료 코드 2)
-- 한영 키를 모두 빼거나 순회할 입력 소스가 2개보다 적어지는 것처럼 지금 설정에 따라 정해지는 문제는 그 항목만 실패합니다.
+- 한영 키를 모두 빼는 것처럼 지금 설정에 따라 정해지는 문제는 그 항목만 실패합니다.
 - 설정 창에서 확인을 묻는 변경은 `--force`를 붙여야 진행됩니다. `korean-caps-lock`이 켜진 채로 Caps Lock을 한영 키로 바꾸거나, 다른 앱이 매핑한 키를 한영 키로 쓰는 경우 등입니다. `--force`가 없으면 그 항목만 실패하고 이유를 알려줍니다.
-- 설정 창에서 오류 창이 뜨는 경우(단축키 적용 실패, 분리 전환 키가 한영 키와 겹침 등)에는 결과와 함께 gksdud 창에도 띄웁니다. 창이 뜨지 않게 하려면 `--no-alert`를 붙입니다.
+- 설정 창에서 오류 창이 뜨는 경우(단축키 적용 실패, 전용 전환 키가 한영 키와 겹침 등)에는 결과와 함께 gksdud 창에도 띄웁니다. 창이 뜨지 않게 하려면 `--no-alert`를 붙입니다.
 - 다른 설정이 함께 바뀌면 `함께 바뀜`(JSON `also`)으로 알려줍니다. 뒤 항목이 앞 항목을 되돌리면 앞 항목은 실패로 표시됩니다.
 - 접근성 권한이 없으면 설정 창과 마찬가지로 대부분의 설정을 바꿀 수 없습니다.
 

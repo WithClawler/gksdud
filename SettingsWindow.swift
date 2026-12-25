@@ -4,7 +4,7 @@ import ServiceManagement
 extension AppDelegate {
     func buildWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 384, height: 636), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = UpdateChannel.current.appName; window.isReleasedWhenClosed = false
+        window.title = BuildKind.current.displayName; window.isReleasedWhenClosed = false
         window.delegate = self; window.hidesOnDeactivate = false; window.center()
         let content = window.contentView!
         func column() -> NSStackView {
@@ -32,20 +32,20 @@ extension AppDelegate {
         full(inputRow, in: root)
         testInput.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -48).isActive = true
         let host = NSView(); full(host, in: root)
-        for _ in 0..<5 {
+        for _ in 0..<6 {
             let panel = column(); host.addSubview(panel)
             NSLayoutConstraint.activate([panel.leadingAnchor.constraint(equalTo: host.leadingAnchor), panel.trailingAnchor.constraint(equalTo: host.trailingAnchor), panel.bottomAnchor.constraint(lessThanOrEqualTo: host.bottomAnchor),
-                tabPanels.count == 4 ? panel.centerYAnchor.constraint(equalTo: host.centerYAnchor) : panel.topAnchor.constraint(equalTo: host.topAnchor)])
+                tabPanels.count == 5 ? panel.centerYAnchor.constraint(equalTo: host.centerYAnchor) : panel.topAnchor.constraint(equalTo: host.topAnchor)])
             tabPanels.append(panel)
         }
         let tabs = NSStackView(); tabs.distribution = .fillEqually; tabs.spacing = 8
         tabs.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(tabs)
-        for (index, title) in ["일반", "대소문자", "특수문자", "추가기능", UpdateChannel.current.appName].enumerated() {
+        for (index, title) in ["일반", "대소문자", "특수문자", "추가기능", "원격", BuildKind.appName].enumerated() {
             let button = NSButton(title: title, target: self, action: #selector(changeTab(_:)))
             button.tag = index; button.setButtonType(.toggle); button.bezelStyle = .regularSquare
             button.isBordered = false; button.imagePosition = .imageAbove; button.imageScaling = .scaleProportionallyDown
             button.font = .systemFont(ofSize: 10)
-            button.image = index == 0 ? sourceMenuIcon(korean: true) : tabGlyph(["", "Aa", "⌥", "+", "?"][index])
+            button.image = index == 0 ? sourceMenuIcon(korean: true) : tabGlyph(["", "Aa", "⌥", "+", "⇄", "?"][index])
             button.setAccessibilityLabel(title + " 탭")
             tabs.addArrangedSubview(button); tabButtons.append(button)
         }
@@ -99,13 +99,13 @@ extension AppDelegate {
             general.setCustomSpacing(28, after: general.arrangedSubviews.last!); separator(in: general)
             general.setCustomSpacing(28, after: general.arrangedSubviews.last!); heading(title, in: general)
         }
-        // Under 메뉴바에 표시, and only with it.
-        func indented(_ button: NSButton) {
+        // Under the setting it needs.
+        func indented(_ button: NSButton, in panel: NSStackView) {
             button.translatesAutoresizingMaskIntoConstraints = false
             let row = NSView(); row.addSubview(button)
             NSLayoutConstraint.activate([button.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 20),
                 button.topAnchor.constraint(equalTo: row.topAnchor), button.bottomAnchor.constraint(equalTo: row.bottomAnchor)])
-            full(row, in: general)
+            full(row, in: panel)
         }
         pressAccess.target = self; pressAccess.action = #selector(requestPressAccess); pressAccess.bezelStyle = .rounded
         pressAccessRequired.font = .systemFont(ofSize: 11); pressAccessRequired.textColor = .systemOrange
@@ -128,8 +128,7 @@ extension AppDelegate {
         picker.show(engine.defaultSources)
         picker.onChange = { [weak self] _ in self?.selectionChanged() }
         let keyboards = advancedButton; keyboards.target = self; keyboards.action = #selector(showKeyboardSettings); keyboards.bezelStyle = .rounded
-        let remote = NSButton(title: "원격 입력 설정", target: self, action: #selector(showRemoteSettings)); remote.bezelStyle = .rounded
-        let keysRow = NSStackView(views: [picker, keyboards, remote]); keysRow.spacing = 8; keysRow.alignment = .centerY
+        let keysRow = NSStackView(views: [picker, keyboards]); keysRow.spacing = 8; keysRow.alignment = .centerY
         general.addArrangedSubview(keysRow)
         section("메뉴바")
         showInMenuBar.target = self; showInMenuBar.action = #selector(toggleHidden)
@@ -137,10 +136,13 @@ extension AppDelegate {
         general.addArrangedSubview(showInMenuBar)
         hint("⌘+드래그로 위치를 옮길 수 있어요.", in: general)
         replaceInputMenu.target = self; replaceInputMenu.action = #selector(toggleReplaceInputMenu)
-        general.setCustomSpacing(12, after: general.arrangedSubviews.last!); indented(replaceInputMenu)
+        general.setCustomSpacing(12, after: general.arrangedSubviews.last!); indented(replaceInputMenu, in: general)
         iconCaseSwitch.target = self; iconCaseSwitch.action = #selector(toggleIconCase)
         iconCaseSwitch.state = engine.defaults.bool(forKey: "iconCase") ? .on : .off
-        general.setCustomSpacing(12, after: general.arrangedSubviews.last!); indented(iconCaseSwitch)
+        general.setCustomSpacing(12, after: general.arrangedSubviews.last!); indented(iconCaseSwitch, in: general)
+        updateBadgeSwitch.target = self; updateBadgeSwitch.action = #selector(toggleUpdateBadge)
+        updateBadgeSwitch.state = showsUpdateBadge ? .on : .off
+        general.setCustomSpacing(12, after: general.arrangedSubviews.last!); indented(updateBadgeSwitch, in: general)
         general.setCustomSpacing(24, after: general.arrangedSubviews.last!)
         iconPicker.addItems(withTitles: ["한 / dud", "한 / A", "KO / EN", "ㅎuㅎ / dud"])
         iconPicker.selectItem(at: iconStyle); iconPicker.target = self; iconPicker.action = #selector(changeIconStyle)
@@ -153,7 +155,7 @@ extension AppDelegate {
         englishPreview.setAccessibilityLabel("영어 아이콘 미리보기")
         row("아이콘", [iconPicker, koreanPreview, englishPreview], in: general)
         // Shown in the advanced settings sheet.
-        targetPicker.addItems(withTitles: targets.map(\.name)); targetPicker.selectItem(withTitle: engine.target.name)
+        targetPicker.addItems(withTitles: switchTargets.map(\.name)); targetPicker.selectItem(withTitle: engine.target.name)
         targetPicker.target = self; targetPicker.action = #selector(selectionChanged)
         let caps = tabPanels[1]
         heading("대소문자", in: caps)
@@ -163,7 +165,9 @@ extension AppDelegate {
         hint("누른 즉시 한영 전환, 길게 유지시 대소문자 전환", in: caps)
         caps.addArrangedSubview(preserveCapsSwitch)
         koreanCapsSwitch.target = self; koreanCapsSwitch.action = #selector(toggleFeature(_:))
-        caps.addArrangedSubview(koreanCapsSwitch)
+        caps.setCustomSpacing(12, after: preserveCapsSwitch); indented(koreanCapsSwitch, in: caps)
+        escapeSwitch.target = self; escapeSwitch.action = #selector(toggleFeature(_:))
+        caps.setCustomSpacing(24, after: caps.arrangedSubviews.last!); caps.addArrangedSubview(escapeSwitch)
         let symbols = tabPanels[2]
         heading("특수문자", in: symbols)
         for (index, title) in ["영어처럼 특수문자 입력", "Option 문자 입력 차단"].enumerated() {
@@ -171,15 +175,17 @@ extension AppDelegate {
             button.tag = index + 1; specialButtons.append(button); symbols.addArrangedSubview(button)
             hint(index == 0 ? "한글 상태에서도 ⌥8 → • 처럼 입력합니다." : "⌥+문자를 일반 문자로 입력합니다.", in: symbols)
         }
+        backquoteSwitch.target = self; backquoteSwitch.action = #selector(toggleFeature(_:))
+        symbols.addArrangedSubview(backquoteSwitch)
+        hint("한글 상태에서도 영어처럼 ₩ 대신 `를 입력하고, ⌥+₩로 ₩를 입력합니다.", in: symbols)
         specialStatus.font = .systemFont(ofSize: 11); specialStatus.textColor = .secondaryLabelColor
         full(specialStatus, in: symbols)
         let extras = tabPanels[3]
-        heading("입력 소스 추가 (beta)", in: extras)
+        heading("다국어 및 추가 입력 소스 관리", in: extras)
         addedSources.install(in: extras)
         separator(in: extras)
-        heading("기타", in: extras)
-        escapeSwitch.target = self; escapeSwitch.action = #selector(toggleFeature(_:))
-        extras.addArrangedSubview(escapeSwitch)
+        heading("앱 포커스 시 입력 소스 전환", in: extras)
+        appSourcesSettings.install(in: extras)
         separator(in: extras)
         // Installing needs no Accessibility, so this section never dims.
         heading("CLI", in: extras, dims: false)
@@ -189,12 +195,27 @@ extension AppDelegate {
         extras.addArrangedSubview(cliRow)
         hint("터미널, Hammerspoon 등에서 gksdud 명령으로 설정을 바꿀 수 있어요.", in: extras, indent: 0, dims: false)
         refreshCLIButton()
-        let about = tabPanels[4]; about.alignment = .centerX; about.spacing = 18
+        let remote = tabPanels[4]
+        heading("Tailscale로 동기화", in: remote)
+        syncSettings.install(in: remote)
+        hint("한영 전환 시 Tailscale 내의 다른 기기들도 전환합니다.", in: remote, indent: 0)
+        separator(in: remote)
+        heading("원격 데스크톱", in: remote)
+        remoteCommandSwitch.target = self; remoteCommandSwitch.action = #selector(toggleFeature(_:))
+        remote.addArrangedSubview(remoteCommandSwitch)
+        hint("Parsec으로 원격 접속 중 ⌘로 전환합니다.(구조적으로 좌우 구분이 없습니다.) 원격 기기에서 켜 주세요.", in: remote)
+        let remoteInput = NSButton(title: "NoMachine 입력 설정", target: self, action: #selector(showRemoteSettings)); remoteInput.bezelStyle = .rounded
+        remote.addArrangedSubview(remoteInput)
+        hint("NoMachine으로 원격 접속 중 우측 ⌥ 같은 단일 키로 전환합니다. 원격 기기에서 켜 주세요.", in: remote, indent: 0)
+        universalControlSwitch.target = self; universalControlSwitch.action = #selector(toggleFeature(_:))
+        remote.addArrangedSubview(universalControlSwitch)
+        hint("유니버설 컨트롤로 사용시 전환이 잘 안된다면, 원격 기기에서 켜 주세요.", in: remote)
+        let about = tabPanels[5]; about.alignment = .centerX; about.spacing = 18
         let appIcon = NSImageView(image: NSApp.applicationIconImage)
         appIcon.widthAnchor.constraint(equalToConstant: 72).isActive = true
         appIcon.heightAnchor.constraint(equalToConstant: 72).isActive = true
         about.addArrangedSubview(appIcon)
-        let name = NSTextField(labelWithString: UpdateChannel.current.appName); name.font = .systemFont(ofSize: 20, weight: .semibold)
+        let name = NSTextField(labelWithString: BuildKind.current.displayName); name.font = .systemFont(ofSize: 20, weight: .semibold)
         about.setCustomSpacing(12, after: appIcon); about.addArrangedSubview(name)
         updateHeading.font = .systemFont(ofSize: 12); updateHeading.textColor = .secondaryLabelColor; updateHeading.alignment = .center
         about.setCustomSpacing(4, after: name); full(updateHeading, in: about)
@@ -208,7 +229,10 @@ extension AppDelegate {
         updateScroll.documentView = updateSummary; full(updateScroll, in: about)
         updateButton.target = self; updateButton.action = #selector(performUpdate); updateButton.bezelStyle = .rounded
         checkUpdateButton.target = self; checkUpdateButton.action = #selector(checkForUpdates); checkUpdateButton.bezelStyle = .rounded
-        let actions = NSStackView(views: [updateButton, checkUpdateButton]); actions.spacing = 10; about.addArrangedSubview(actions)
+        channelPicker.addItems(withTitles: UpdateChannel.allCases.map(\.title))
+        channelPicker.target = self; channelPicker.action = #selector(changeUpdateChannel)
+        channelPicker.setAccessibilityLabel("업데이트 채널")
+        let actions = NSStackView(views: [updateButton, checkUpdateButton, channelPicker]); actions.spacing = 10; about.addArrangedSubview(actions)
         updateStatus.font = .systemFont(ofSize: 11); updateStatus.textColor = .secondaryLabelColor; updateStatus.alignment = .center
         about.setCustomSpacing(8, after: actions); full(updateStatus, in: about)
         about.setCustomSpacing(28, after: updateStatus)
@@ -224,7 +248,7 @@ extension AppDelegate {
         about.setCustomSpacing(28, after: project); separator(in: about)
         let supportTitle = NSTextField(labelWithString: "후원하기"); supportTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         about.setCustomSpacing(20, after: about.arrangedSubviews.last!); about.addArrangedSubview(supportTitle)
-        let supportNote = NSTextField(wrappingLabelWithString: "후원해주시면 큰 힘이 됩니다!\nApp Store 등록에 사용하겠습니다.")
+        let supportNote = NSTextField(wrappingLabelWithString: "후원해주시면 큰 힘이 됩니다!")
         supportNote.font = .systemFont(ofSize: 11); supportNote.textColor = .secondaryLabelColor; supportNote.alignment = .center
         about.setCustomSpacing(6, after: supportTitle); about.addArrangedSubview(supportNote)
         about.setCustomSpacing(12, after: supportNote); about.addArrangedSubview(link("Fairy", icon: "fairy", template: false, action: #selector(openSupport)))
@@ -264,6 +288,10 @@ extension AppDelegate {
     }
     @objc func showAbout() { showSettings(); selectTab(tabPanels.count - 1) }
     @objc func checkForUpdates() { guard !sourceBuild else { return }; installer.clearStatus(); updates.check(force: true) }
+    @objc func changeUpdateChannel() {
+        guard !sourceBuild, UpdateChannel.allCases.indices.contains(channelPicker.indexOfSelectedItem) else { return }
+        installer.clearStatus(); updates.select(UpdateChannel.allCases[channelPicker.indexOfSelectedItem])
+    }
     @objc func performUpdate() {
         guard !sourceBuild, let release = updates.available else { return }
         // The warnings of every version the update installs, such as permissions to allow again, are read first.
@@ -316,8 +344,12 @@ extension AppDelegate {
         let release = sourceBuild ? nil : updates.available
         tabButtons.last?.image = release == nil ? tabGlyph("?") : updateGlyph(NSSize(width: 24, height: 20), color: .controlAccentColor)
         selectTab(selectedTab)
-        tabButtons.last?.setAccessibilityLabel(release == nil ? "\(UpdateChannel.current.appName) 탭" : "\(UpdateChannel.current.appName) 탭, 업데이트 가능")
-        for entry in item?.menu?.items ?? [] where entry.action == #selector(showAbout) { entry.isHidden = release == nil }
+        tabButtons.last?.setAccessibilityLabel(release == nil ? "\(BuildKind.appName) 탭" : "\(BuildKind.appName) 탭, 업데이트 가능")
+        for entry in item?.menu?.items ?? [] where entry.action == #selector(showAbout) { entry.isHidden = announcedUpdate == nil }
+        let arrow = showsUpdateBadge && announcedUpdate != nil
+        if updateArrow != arrow { updateArrow = arrow; showIndicator() }
+        channelPicker.selectItem(at: UpdateChannel.allCases.firstIndex(of: updates.channel) ?? 0)
+        channelPicker.isEnabled = !sourceBuild && !installer.busy
         let latest = release.map { " → v\($0.versionString)" } ?? ""
         updateHeading.stringValue = "v\(updates.installedVersion)\(latest)"
         updateSummary.textStorage?.setAttributedString(linkedText(updates.summary, size: 12))

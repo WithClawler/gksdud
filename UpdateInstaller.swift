@@ -27,7 +27,7 @@ extension AppRelease {
               let url = URL(string: asset.browser_download_url), url.scheme == "https", url.host == "github.com",
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path == "/codingnoye/gksdud/releases/download/\(tag_name)/\(name)" else {
-            throw UpdateFailure("업데이트 파일을 찾지 못했습니다. 릴리스 페이지를 확인해주세요.")
+            throw UpdateFailure("업데이트 파일을 찾지 못했습니다. 릴리즈 페이지를 확인해주세요.")
         }
         return url
     }
@@ -77,8 +77,7 @@ enum UpdateProcessLauncher {
 // A new bundle must satisfy the currently installed app's certificate-bound identity.
 enum UpdateValidation {
     static let identifier = Bundle.main.bundleIdentifier ?? "io.gksdud.inputswitch"
-    // The app inside an update archive: gksdud.app, or gksdud-dev.app for canary.
-    static let appFolder = UpdateChannel.current.appName + ".app"
+    static let appFolder = BuildKind.appName + ".app"
     static let strict = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
     static func signedCode(_ path: URL) throws -> SecStaticCode {
         var code: SecStaticCode?
@@ -125,12 +124,7 @@ enum UpdateValidation {
     // One left behind could never be allowed again, so a failed removal is tried a few times, then again on every launch.
     // Whether to ask for it again: on every launch until it is given.
     static func forgetSelfSignedPermissions(defaults: UserDefaults, developerID: Bool = UpdateValidation.runsWithDeveloperID,
-                                            trusted: () -> Bool = { AXIsProcessTrusted() }, reset: (String) -> Bool = { service in
-        (0..<3).contains { attempt in
-            if attempt > 0 { Thread.sleep(forTimeInterval: 0.3) }
-            return (try? UpdateValidation.command("/usr/bin/tccutil", ["reset", service, UpdateValidation.identifier])) != nil
-        }
-    }) -> Bool {
+                                            trusted: () -> Bool = { AXIsProcessTrusted() }, reset: (String) -> Bool = resetPermission) -> Bool {
         // Whether the last launch was the Developer ID build.
         let otherBuildRan = !defaults.bool(forKey: "permissions.developerID")
         defaults.set(developerID, forKey: "permissions.developerID")
@@ -143,6 +137,22 @@ enum UpdateValidation {
         let ask = services.contains("Accessibility") || defaults.bool(forKey: "permissions.ask") && !trusted()
         defaults.set(ask, forKey: "permissions.ask")
         return ask
+    }
+    // The record of the last launch can miss one, as when the settings were removed but not the permission, and the system
+    // prompt never replaces it. Asked while not allowed, there is nothing to lose: removed, allowing adds one for this build,
+    // and the running app takes it without a relaunch. One removed here is no longer left for the next launch to remove, as
+    // that would take away what is allowed now.
+    static func forgetUnusablePermissions(defaults: UserDefaults, trusted: () -> Bool = { AXIsProcessTrusted() },
+                                          reset: (String) -> Bool = resetPermission) {
+        guard !trusted() else { return }
+        let failed = ["Accessibility", "PostEvent"].filter { !reset($0) }
+        if let left = defaults.stringArray(forKey: "permissions.reset") { defaults.set(left.filter(failed.contains), forKey: "permissions.reset") }
+    }
+    static func resetPermission(_ service: String) -> Bool {
+        (0..<3).contains { attempt in
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.3) }
+            return (try? command("/usr/bin/tccutil", ["reset", service, identifier])) != nil
+        }
     }
     static func candidate(_ new: URL, installed: URL, version: String) throws {
         let requirement = try installedRequirement(installed)

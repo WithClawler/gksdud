@@ -59,6 +59,10 @@ func runRemoteInputTests() {
     let down = event(.flagsChanged, 61, CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40))
     featureCheck(owner.handleRemoteInput(down) && owner.remoteReceived == 1 && posted.count == 1)
     featureCheck(posted[0].type == .keyDown && posted[0].getIntegerValueField(.keyboardEventKeycode) == 80)
+    let shortcutFlags = nativeSwitchPulse(keyCode: 80, marker: owner.nativePulseMarker)!.0.flags
+    featureCheck(shortcutFlags.contains(.maskSecondaryFn) && posted[0].flags == shortcutFlags
+        && nativeSwitchPulse(from: posted[0], marker: owner.nativePulseMarker)!.0.flags == shortcutFlags,
+        "The mapped F-key keeps the flags macOS's shortcut needs, without the held modifier")
     featureCheck(!owner.handleRemoteInput(posted[0]), "Own mapped F-key re-enters the native path only once")
     let native = event(.keyDown, 80); native.setIntegerValueField(.eventSourceUserData, value: owner.nativePulseMarker)
     featureCheck(!owner.handleRemoteInput(native), "Native switch pulse must not be mapped again")

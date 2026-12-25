@@ -13,6 +13,12 @@ func runTestMode() -> Bool {
         do { try probeEscape() } catch { fputs("ESC probe failed: \(error.localizedDescription)\n", stderr); exit(1) }
     } else if arguments.contains("--probe-input-sources") {
         do { try probeInputSources() } catch { fputs("Input source probe failed: \(error.localizedDescription)\n", stderr); exit(1) }
+    } else if let index = arguments.firstIndex(of: "--hold-instance-lock"), arguments.count > index + 2 {
+        let release = arguments.firstIndex(of: "--release-after").flatMap { arguments.count > $0 + 1 ? TimeInterval(arguments[$0 + 1]) : nil }
+        holdInstanceLock(URL(fileURLWithPath: arguments[index + 1]), session: au_asid_t(arguments[index + 2]) ?? 0,
+                         ignoringTermination: arguments.contains("--ignore-termination"), releaseAfter: release ?? 30)
+    } else if let index = arguments.firstIndex(of: "--instance-lock-holder"), arguments.count > index + 1 {
+        printInstanceLockHolder(URL(fileURLWithPath: arguments[index + 1]))
     } else if arguments.contains("--self-test") {
         runSelfTest()
     } else if arguments.contains("--integration-test") {
@@ -25,20 +31,26 @@ func runTestMode() -> Bool {
 
 func runSelfTest() {
     setbuf(stdout, nil)
+    InputSwitcher.system = false
+    Sync.system = false
     do { try runSettingsReentrancyTests() } catch { fputs("Settings reentrancy tests failed: \(error)\n", stderr); exit(1) }
     do { try runShortcutRestoreTests() } catch { fputs("Shortcut tests failed: \(error)\n", stderr); exit(1) }
     do { try runExitTests() } catch { fputs("Exit tests failed: \(error)\n", stderr); exit(1) }
     runFeatureTests()
     runRemoteInputTests()
     runUniversalControlTests()
+    runRemoteTests()
+    runSyncTests()
     runKeyboardTests()
     runRightControlTests()
     runSessionAwayTests()
     runCapsLockKeyTests()
     runAddedSourceTests()
-    runSeparateKeyTests()
-    runSeparateKeyTapTests()
-    runSeparateKeyWarningTests()
+    runAppSourceTests()
+    runSourceSwitchTests()
+    runSourceKeyTests()
+    runSourceKeyTapTests()
+    runSourceKeyWarningTests()
     runPermissionTests()
     runCommandTests()
     for initial in [false, true] {
@@ -48,7 +60,7 @@ func runSelfTest() {
             caps.willSwitch(english: true, actual: initial, longPress: holdEnabled)
             caps.capsKeyChanged(english: true, actual: !initial)
             precondition(caps.remembered == initial, "Ignore Caps reset during source transition")
-            precondition(caps.target(english: false) == nil, "Never force Caps in Korean or other sources")
+            precondition(caps.target(english: false) == false, "Other sources have the lock off")
             caps.switching = false
             caps.capsKeyChanged(english: false, actual: !initial)
             caps.willSwitch(english: false, actual: false, longPress: holdEnabled)
@@ -175,6 +187,9 @@ func runSelfTest() {
     precondition(shiftSpace() && shiftSpace(), "Space first under Shift switches, again for each Space")
     space.note(type: .keyDown, code: Int64(kVK_ANSI_A), flags: .maskShift)
     precondition(!shiftSpace() && !shiftSpace(), "A Space after capitals typed under the same Shift is typed")
+    let unguarded = space.handle(down: true, repeatKey: false, flags: .maskShift, chosen: shiftOnly, guarded: false)
+    precondition(unguarded.consume && unguarded.switchNow && spaceKey(false, .maskShift, chosen: shiftOnly).consume && !shiftSpace(),
+        "With the guard off that Space switches; the guard decides each press")
     space.note(type: .flagsChanged, code: Int64(kVK_Shift), flags: [])
     space.note(type: .flagsChanged, code: Int64(kVK_Shift), flags: .maskShift)
     precondition(shiftSpace(), "A new Shift switches again")

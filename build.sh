@@ -7,13 +7,22 @@ developer_id() {
   security find-identity -v -p codesigning | sed -n -E "s/^ *[0-9]+\) ([0-9A-F]{40}) \"Developer ID Application: .* \($team\)\"$/\1/p" | head -1 || true
 }
 mode=${GKSDUD_SIGN_MODE:-$([[ -n $(developer_id) ]] && echo developer-id || echo local)}
-# Canary is a separate app, gksdud-dev, with its own settings, permissions and update channel.
-channel=${GKSDUD_CHANNEL:-stable}
-case $channel in
-  stable) app=gksdud identifier=io.gksdud.inputswitch ;;
-  canary) app=gksdud-dev identifier=io.gksdud.inputswitch.dev ;;
-  *) echo 'GKSDUD_CHANNEL must be stable or canary' >&2; exit 1 ;;
-esac
+# One app for every build; the app shows gksdud-DEV for a local build and gksdud-CAN for a canary release.
+# Stable is for the stable and prerelease releases.
+channel=${GKSDUD_CHANNEL:-dev}
+[[ $channel =~ ^(dev|canary|stable)$ ]] || { echo 'GKSDUD_CHANNEL must be dev, canary or stable' >&2; exit 1; }
+app=gksdud identifier=io.gksdud.inputswitch
+# A local build numbers itself like the canary of its commit (scripts/resolve-release.rb): the highest prerelease or stable
+# version before the commit, in four fields, and the commits since it.
+if [[ $channel != stable && -z ${GKSDUD_APP_VERSION:-} ]]; then
+  # A prerelease tag counts only with its stable release, as one pushed before it is refused.
+  base=$({ git tag --list 'v[0-9]*' 2>/dev/null | sed 's/^/known /'; git tag --list 'v[0-9]*' --merged HEAD^ 2>/dev/null; } |
+    awk '$1 == "known" { known[$2] = 1; next }
+         /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print substr($0, 2) ".0", $0 }
+         /^v[0-9]+\.[0-9]+\.[0-9]+\.[1-9][0-9]*$/ { stable = $0; sub(/\.[0-9]+$/, "", stable); if (stable in known) print substr($0, 2), $0 }' |
+    sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1 || true)
+  if [[ -n $base ]] && count=$(git rev-list --count "${base#* }..HEAD" 2>/dev/null); then GKSDUD_APP_VERSION=${base%% *}.$count; fi
+fi
 notary=()
 if [[ -n "${GKSDUD_NOTARY_PROFILE:-}" ]]; then
   notary=(--keychain-profile "$GKSDUD_NOTARY_PROFILE")
@@ -64,7 +73,7 @@ mkdir -p "$stage/$app.app/Contents/MacOS" "$stage/$app.app/Contents/Helpers" "$s
 swiftc -parse-as-library -D ICON_GENERATOR -module-cache-path "$stage/module-cache" DudIcon.swift -o "$stage/icon-generator"
 "$stage/icon-generator" "$stage/AppIcon.iconset"
 iconutil -c icns "$stage/AppIcon.iconset" -o "$stage/$app.app/Contents/Resources/AppIcon.icns"
-sources=(main.swift DudIcon.swift KeyboardManagement.swift KeyboardSettings.swift SettingsWindow.swift InputSources.swift UpdateChecking.swift UpdateInstaller.swift SpecialCharacters.swift CLI.swift CLIServer.swift UniversalControl.swift KeyboardTests.swift FeatureTests.swift CLITests.swift SelfTest.swift RemoteInput.swift RemoteInputTests.swift)
+sources=(main.swift DudIcon.swift KeyboardManagement.swift KeyboardSettings.swift SettingsWindow.swift InputSources.swift AppInputSources.swift UpdateChecking.swift UpdateInstaller.swift SpecialCharacters.swift CLI.swift CLIServer.swift UniversalControl.swift Remote.swift Sync.swift KeyboardTests.swift FeatureTests.swift CLITests.swift SelfTest.swift RemoteInput.swift RemoteInputTests.swift)
 cli_sources=(CLI.swift CLITool.swift)
 compile() { swiftc -swift-version 5 -O -module-cache-path "$stage/module-cache" -import-objc-header Bridge.h "${sources[@]}" -framework AppKit -framework IOKit -framework ServiceManagement "$@"; }
 for arch in arm64 x86_64; do
@@ -74,14 +83,11 @@ done
 lipo -create "$stage/gksdud-arm64" "$stage/gksdud-x86_64" -output "$stage/$app.app/Contents/MacOS/gksdud"
 lipo -create "$stage/cli-arm64" "$stage/cli-x86_64" -output "$stage/$app.app/Contents/Helpers/gksdud"
 cp Info.plist "$stage/$app.app/Contents/Info.plist"
-if [[ $channel == canary ]]; then
-  for key in CFBundleName CFBundleDisplayName; do /usr/libexec/PlistBuddy -c "Set :$key $app" "$stage/$app.app/Contents/Info.plist"; done
-  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $identifier" -c 'Add :GKSDUDChannel string canary' "$stage/$app.app/Contents/Info.plist"
-fi
+[[ $channel == stable ]] || /usr/libexec/PlistBuddy -c "Add :GKSDUDChannel string $channel" "$stage/$app.app/Contents/Info.plist"
 cp LICENSE "$stage/$app.app/Contents/Resources/LICENSE"
 cp Resources/github.svg Resources/fairy.svg Resources/OCTICONS-LICENSE "$stage/$app.app/Contents/Resources/"
 if [[ -n "${GKSDUD_APP_VERSION:-}" ]]; then
-  [[ "$GKSDUD_APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+  [[ "$GKSDUD_APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+){0,2}$ ]] || exit 1
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $GKSDUD_APP_VERSION" "$stage/$app.app/Contents/Info.plist"
 fi
 if [[ -n "${GKSDUD_BUILD_NUMBER:-}" ]]; then
@@ -100,6 +106,7 @@ sign "$test_app" "$identifier"
 # The command-line tool answers help without the app, and refuses wrong arguments before asking it.
 "$stage/$app.app/Contents/Helpers/gksdud" help settings >/dev/null
 if "$stage/$app.app/Contents/Helpers/gksdud" set no-such=on 2>/dev/null; then exit 1; else test $? -eq 2; fi
+if "$stage/$app.app/Contents/Helpers/gksdud" --select-input-source; then exit 1; else test $? -eq 1; fi
 if [[ -n ${self_signed:-} ]]; then
   copy="$stage/self-signed/$app.app"
   mkdir "$stage/self-signed"; ditto "$stage/$app.app" "$copy"
@@ -111,20 +118,72 @@ if [[ -n ${self_signed:-} ]]; then
   sign_self_signed "$copy" "$identifier"
   codesign --verify --deep --strict "$copy"
 fi
-if [[ ${#notary[@]} -gt 0 ]]; then
-  ditto -c -k --keepParent --norsrc "$stage/$app.app" "$stage/notarize.zip"
-  result=$(xcrun notarytool submit "$stage/notarize.zip" "${notary[@]}" --wait --timeout 30m --output-format json) || true
+# Tries a command up to five times, waiting longer each time; for Apple's and hdiutil's passing failures.
+retry() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    "$@" && return 0
+    [[ -z ${retry_cleanup:-} ]] || $retry_cleanup
+    [[ $attempt -lt 5 ]] && sleep $((attempt * 3))
+  done
+  return 1
+}
+# Notarizes a zip of the app or the disk image, and staples the ticket to the item.
+notarize() {
+  local result id
+  result=$(xcrun notarytool submit "$1" "${notary[@]}" --wait --timeout 30m --output-format json) || true
   if [[ $(plutil -extract status raw - <<<"$result" 2>/dev/null) != Accepted ]]; then
     echo "Notarization failed: $result" >&2
     id=$(plutil -extract id raw - <<<"$result" 2>/dev/null) && xcrun notarytool log "$id" "${notary[@]}" >&2 || true
     exit 1
   fi
-  xcrun stapler staple "$stage/$app.app"
+  retry xcrun stapler staple "$2"
+}
+if [[ ${#notary[@]} -gt 0 ]]; then
+  ditto -c -k --keepParent --norsrc "$stage/$app.app" "$stage/notarize.zip"
+  notarize "$stage/notarize.zip" "$stage/$app.app"
   spctl --assess --type execute -vv "$stage/$app.app"
 fi
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$stage/$app.app/Contents/Info.plist")
 ditto -c -k --keepParent --norsrc "$stage/$app.app" "$output_dir/$app-$version.zip"
 [[ -z ${copy:-} ]] || ditto -c -k --keepParent --norsrc "$copy" "$output_dir/$app-$version-macos-universal.zip"
+# The disk image to drag the app to Applications, with the window DiskImage.swift lays out on its volume.
+swiftc -module-cache-path "$stage/module-cache" DiskImage.swift -o "$stage/disk-image"
+mkdir "$stage/dmg"
+ditto "$stage/$app.app" "$stage/dmg/$app.app"
+ln -s /Applications "$stage/dmg/Applications"
+"$stage/disk-image" background "$stage/dmg/.background.tiff"
+cp "$stage/$app.app/Contents/Resources/AppIcon.icns" "$stage/dmg/.VolumeIcon.icns"
+chflags hidden "$stage/dmg/.background.tiff" "$stage/dmg/.VolumeIcon.icns"
+# The image is laid out mounted read-write, then compressed. Free space compresses to nothing, so it has room to spare.
+size=$(( $(du -sk "$stage/dmg" | cut -f1) * 12 / 10240 + 16 ))m
+image="$stage/layout.dmg"
+# The image's disks while attached, mounted or not; a failed attach or detach can leave one attached.
+disks() {
+  hdiutil info | awk -v image="$image" '/^image-path/ { sub(/^image-path *: /, ""); current = ($0 == image) }
+    current && /^\/dev\/disk[0-9]+[ \t]/ { print $1 }'
+}
+unmount() { local disk; for disk in $(disks); do hdiutil detach -quiet -force "$disk" || true; done; }
+detach() { local disk; for disk in $(disks); do hdiutil detach -quiet "$disk" || return 1; done; }
+layout_image() {
+  hdiutil create -quiet -ov -volname "$app" -srcfolder "$stage/dmg" -fs HFS+ -format UDRW -size "$size" "$image" &&
+    hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$stage/volume" "$image"
+}
+# hdiutil now and then finds an image busy; a failed attempt is detached before the next.
+retry_cleanup=unmount retry layout_image
+trap unmount EXIT
+"$stage/disk-image" layout "$stage/volume"
+rm -rf "$stage/volume/.fseventsd"
+retry detach || unmount
+if [[ -n $(disks) ]]; then echo "Cannot detach $image" >&2; exit 1; fi
+trap - EXIT
+retry_cleanup=unmount retry hdiutil convert -quiet -ov "$image" -format UDZO -o "$stage/$app.dmg"
+codesign --force "${sign_args[@]}" --identifier "$identifier.dmg" "$stage/$app.dmg"
+if [[ ${#notary[@]} -gt 0 ]]; then
+  notarize "$stage/$app.dmg" "$stage/$app.dmg"
+  spctl --assess --type open --context context:primary-signature -vv "$stage/$app.dmg"
+fi
+cp "$stage/$app.dmg" "$output_dir/$app-$version.dmg"
 codesign -d -r- "$stage/$app.app"
 echo "Built app: $stage/$app.app"
 echo "Test app: $test_app"

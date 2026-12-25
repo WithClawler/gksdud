@@ -14,7 +14,10 @@ func featureCheck(_ condition: @autoclosure () -> Bool, _ message: String = "", 
 func runFeatureTests() {
     featureCheck(ReleaseVersion("v1.10.0")! > ReleaseVersion("1.9.9")!)
     featureCheck(ReleaseVersion("1.2")! == ReleaseVersion("1.2.0")!)
-    for invalid in ["pre-v1.3.0", "1.3.0-beta", "1..2", "1.2x", "", "1.2.99999999999999999999999"] { featureCheck(ReleaseVersion(invalid) == nil) }
+    featureCheck(ReleaseVersion("2.0.1")! < ReleaseVersion("2.0.1.0.1")! && ReleaseVersion("2.0.1.0.9")! < ReleaseVersion("2.0.1.1")!
+        && ReleaseVersion("2.0.1.1")! < ReleaseVersion("2.0.1.1.1")! && ReleaseVersion("2.0.1.1.30")! < ReleaseVersion("2.0.2")!)
+    featureCheck(["2.0.1", "2.0.1.1", "2.0.1.1.3", "2.0.1.0.3"].map { ReleaseVersion($0)!.channel } == [.stable, .prerelease, .canary, .canary])
+    for invalid in ["pre-v1.3.0", "1.3.0-beta", "1..2", "1.2x", "", "1.2.99999999999999999999999", "1.2.3.4.5.6"] { featureCheck(ReleaseVersion(invalid) == nil) }
     func release(_ body: String?, tag: String = "v1.3.0", url: String = "https://github.com/codingnoye/gksdud/releases/tag/v1.3.0", draft: Bool = false, pre: Bool = false) -> AppRelease {
         AppRelease(tag_name: tag, html_url: url, body: body, draft: draft, prerelease: pre)
     }
@@ -88,7 +91,7 @@ func runFeatureTests() {
     signed.assets = [ReleaseAsset(name: "gksdud-1.3.0.zip", browser_download_url: "", size: 1)]
     featureCheck(signed.updates("1.3.0", developerID: false) && !signed.updates("1.3.0", developerID: true) && !both.updates("1.3.0", developerID: false)
                  && signed.updates("1.2.0", developerID: true) && !signed.updates("1.3.1", developerID: false), "A self-signed app takes its own version signed by Apple")
-    let selfSigned = UpdateChecker(defaults: defaults, installedVersion: "1.3.0", channel: .stable, developerID: false, fetch: { _, done in completion = done })
+    let selfSigned = UpdateChecker(defaults: defaults, installedVersion: "1.3.0", channel: .stable, build: .stable, developerID: false, fetch: { _, done in completion = done })
     selfSigned.check(force: true); respond(200, try! JSONEncoder().encode([stable("1.2.0", nil), signed]))
     featureCheck(selfSigned.available?.tag_name == "v1.3.0" && selfSigned.available?.archiveName == "gksdud-1.3.0.zip" && selfSigned.pending.count == 1)
     featureCheck(UpdateChecker(defaults: defaults, installedVersion: "1.3.0", channel: .stable, developerID: true).available == nil, "Already signed by Apple, nothing to take")
@@ -98,6 +101,7 @@ func runFeatureTests() {
                  "The installer takes the same version only on the move to Developer ID")
     print("PASS: numeric versions, release summary boundaries, trusted release URLs, daily schedule, retry/cache/offline/upgrade behavior, summaries and warnings of every newer version, links in them, the Apple-signed archive first, the same version signed by Apple for a self-signed app")
     do { try runUpdateInstallTests() } catch { preconditionFailure("Installer tests: \(error)") }
+    do { try runInstanceLockTests() } catch { preconditionFailure("Instance lock tests: \(error)") }
     runPrereleaseTests()
     runOptionInputTests()
     runOptionRepeatTests()
@@ -132,6 +136,38 @@ func runEnglishSwitchTests() {
     featureCheck(!escape(.flagsChanged, "ko", .maskAlphaShift, code: kVK_CapsLock) && !escape(.keyDown, "ko", code: kVK_ANSI_A))
     for modifier: CGEventFlags in [.maskCommand, .maskControl, .maskAlternate, .maskShift] {
         featureCheck(!escape(.keyDown, "ko", modifier), "Modified ESC stays a shortcut")
+    }
+    do {
+        let grave = Int64(kVK_ANSI_Grave), option = CGEventFlags([.maskAlternate]).union(BackquoteSwap.rightOption)
+        var swap = BackquoteSwap()
+        func press(_ flags: CGEventFlags, korean: Bool = true, code: Int64 = grave, down: Bool = true, repeated: Bool = false) -> CGEventFlags {
+            var result = flags; swap.handle(code: code, down: down, repeated: repeated, flags: &result) { korean }; return result
+        }
+        featureCheck(press([]) == option && press([], down: false) == option && !swap.swapping, "₩ alone types ` in Korean")
+        featureCheck(press(option) == [] && press(option, down: false) == [], "Option+₩ types ₩ in Korean")
+        featureCheck(press([.maskAlternate, BackquoteSwap.anyOption]) == [] && press([.maskAlternate, CGEventFlags(rawValue: 0x20)]) == [],
+            "Either Option key's device bit goes too")
+        featureCheck(press(.maskAlphaShift) == option.union(.maskAlphaShift), "Caps Lock stays")
+        for kept: CGEventFlags in [.maskShift, .maskCommand, .maskControl, .maskSecondaryFn, [.maskShift, .maskAlternate]] {
+            featureCheck(press(kept) == kept && press(kept, down: false) == kept, "Shift and shortcuts stay")
+        }
+        featureCheck(press([], korean: false) == [] && press([], korean: false, down: false) == [], "Other input sources stay")
+        featureCheck(press([], code: Int64(kVK_ANSI_A)) == [] && press([], code: 10) == [], "Only the ₩ key")
+        _ = press([])
+        featureCheck(press([], korean: false, repeated: true) == option && press([], korean: false, down: false) == option,
+            "Repeats and the release follow their press")
+        _ = press([], korean: false)
+        featureCheck(press([], repeated: true) == [] && press([], down: false) == [], "Even when the source became Korean meanwhile")
+        featureCheck(press([], down: false) == [], "A release without its press stays")
+        _ = press([]); swap.reset()
+        featureCheck(press([], down: false) == [], "A stopped tap forgets the press")
+        featureCheck(BackquoteSwap.swaps(InputSourceIdentity(id: "com.apple.inputmethod.Korean.2SetKorean", language: "ko"))
+            && BackquoteSwap.swaps(InputSourceIdentity(id: "com.apple.inputmethod.Korean.390Sebulshik", language: "ko"))
+            && BackquoteSwap.swaps(InputSourceIdentity(id: "com.apple.inputmethod.Korean.HNCRomaja", language: "ko"))
+            && !BackquoteSwap.swaps(InputSourceIdentity(id: "com.apple.inputmethod.Korean.3SetKorean", language: "ko"))
+            && !BackquoteSwap.swaps(InputSourceIdentity(id: "org.youknowone.inputmethod.Gureum.han2", language: "ko"))
+            && !BackquoteSwap.swaps(InputSourceIdentity(id: "com.apple.keylayout.ABC", language: "en")) && !BackquoteSwap.swaps(nil),
+            "Apple Korean input modes with ₩ on that key only")
     }
     for initial in [false, true] {
         for korean in [false, true] {
@@ -168,7 +204,7 @@ func runEnglishSwitchTests() {
     let keyboard = TestKeyboard("english-switch-1", name: "Keyboard", serial: "english-switch")
     let engine = Engine(defaults: defaults, discover: { [keyboard] })
     _ = engine.keyboards.reconcile(sources: engine.defaultSources, target: f19, active: true)
-    featureCheck(!engine.koreanCapsLock && !engine.escapeToEnglish, "Both keys are opt-in")
+    featureCheck(!engine.koreanCapsLock && !engine.escapeToEnglish && !engine.swapBackquote, "These keys are opt-in")
     featureCheck(!engine.capsLockSwitches())
     engine.defaultSources = [sources[0], sources[2]]
     featureCheck(engine.capsLockSwitches(), "Caps Lock among default Korean/English keys")
@@ -524,7 +560,7 @@ func probeEscape() throws {
     guard AXIsProcessTrusted() else { throw failure(1, "Launch the gksdud bundle with open -n so the probe has its accessibility permission.") }
     // The running app's settings, read only.
     let saved = UserDefaults.standard
-    let target = targets.first { $0.name == saved.string(forKey: "target") } ?? targets[6]
+    let target = switchTargets.first { $0.name == saved.string(forKey: "target") } ?? targets[6]
     guard NSRunningApplication.runningApplications(withBundleIdentifier: UpdateValidation.identifier).contains(where: { $0.processIdentifier != getpid() }),
           saved.object(forKey: "active") == nil || saved.bool(forKey: "active"), saved.bool(forKey: "escapeToEnglish") else {
         throw failure(2, "Run gksdud with ESC to English turned on first.")
@@ -693,10 +729,7 @@ func runUpdateInstallTests() throws {
     rejected { try UpdateValidation.archiveNames("/gksdud.app/file", listing: listing, app: "gksdud.app") }
     rejected { try UpdateValidation.archiveNames(names, listing: listing.replacingOccurrences(of: "-rwx", with: "lrwx"), app: "gksdud.app") }
     rejected { try UpdateValidation.archiveNames(names, listing: listing.replacingOccurrences(of: "42 bx", with: "999999999 bx"), app: "gksdud.app") }
-    // The canary app is gksdud-dev.app; neither channel takes the other's archive.
     rejected { try UpdateValidation.archiveNames(names, listing: listing, app: "gksdud-dev.app") }
-    try UpdateValidation.archiveNames(names.replacingOccurrences(of: "gksdud.app", with: "gksdud-dev.app"),
-                                      listing: listing.replacingOccurrences(of: "gksdud.app", with: "gksdud-dev.app"), app: "gksdud-dev.app")
     var release = AppRelease(tag_name: "v1.3.0", html_url: "https://github.com/codingnoye/gksdud/releases/tag/v1.3.0", body: nil, draft: false, prerelease: false)
     release.assets = [ReleaseAsset(name: "test.zip", browser_download_url: "https://github.com/codingnoye/gksdud/releases/download/v1.3.0/test.zip", size: 100)]
     let assetURL = try release.assetURL(named: "test.zip", limit: 100)
@@ -736,6 +769,16 @@ func runUpdateInstallTests() throws {
     featureCheck(!forget(true) && resets.suffix(1) == ["PostEvent"], "Only the one still left")
     failing = []
     featureCheck(!forget(true) && !forget(true) && resets.count == 10, "Until it is removed")
+    resets = []
+    defaults.set(["Accessibility", "PostEvent"], forKey: "permissions.reset")
+    UpdateValidation.forgetUnusablePermissions(defaults: defaults, trusted: { true }) { resets.append($0); return true }
+    featureCheck(resets.isEmpty && defaults.stringArray(forKey: "permissions.reset")?.count == 2, "A permission that applies is kept")
+    UpdateValidation.forgetUnusablePermissions(defaults: defaults, trusted: { false }) { resets.append($0); return $0 == "Accessibility" }
+    featureCheck(resets == ["Accessibility", "PostEvent"], "Asking without it removes what is left, whatever the record says")
+    featureCheck(defaults.stringArray(forKey: "permissions.reset") == ["PostEvent"], "Removed here, not again on the next launch")
+    defaults.removeObject(forKey: "permissions.reset")
+    UpdateValidation.forgetUnusablePermissions(defaults: defaults, trusted: { false }) { _ in false }
+    featureCheck(defaults.object(forKey: "permissions.reset") == nil, "Nothing to retry is recorded from here")
     // Real children: timeout must reap the process before replacement can roll back.
     for arguments in [["5"], ["-c", "trap '' TERM; exec /bin/sleep 5"]] {
         var pid: pid_t = 0
@@ -763,57 +806,195 @@ func runUpdateInstallTests() throws {
     print("PASS: archive checksums/paths/link and size rejection, release asset origin, validation before replacement, move/launch rollback, successful replacement")
 }
 
+// The other app of the instance lock tests: holds the lock as an app of `session`, says so, and waits to be ended or quits
+// after a while.
+func holdInstanceLock(_ file: URL, session: au_asid_t, ignoringTermination: Bool, releaseAfter: TimeInterval) {
+    if ignoringTermination { signal(SIGTERM, SIG_IGN) }
+    featureCheck(InstanceLock.claim(file, session: session, settle: 0.1, inLogin: { true }))
+    print("locked"); fflush(stdout)
+    Thread.sleep(forTimeInterval: releaseAfter)
+}
+
+// The pid holding the lock, 0 when it is free; asked from another process, as a process never sees its own lock.
+func printInstanceLockHolder(_ file: URL) {
+    let opened = open(file.path, O_RDWR)
+    var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
+    let held = opened >= 0 && fcntl(opened, F_GETLK, &lock) == 0 && lock.l_type != F_UNLCK
+    print(held ? lock.l_pid : 0)
+}
+
+func runInstanceLockTests() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("gksdud-instance-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let here = InstanceLock.session, ended = here &+ 1
+    func run(_ arguments: [String], as executable: URL? = Bundle.main.executableURL) throws -> (Process, Pipe) {
+        let process = Process(), output = Pipe()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardOutput = output
+        try process.run()
+        return (process, output)
+    }
+    // Real children, as a process never conflicts with a lock of its own.
+    func holder(_ label: String, session: au_asid_t, _ options: [String] = [], as executable: URL? = Bundle.main.executableURL) throws -> (URL, Process) {
+        let file = root.appendingPathComponent("\(label)/instance.lock")
+        let (process, output) = try run(["--hold-instance-lock", file.path, String(session)] + options, as: executable)
+        featureCheck(String(data: output.fileHandleForReading.availableData, encoding: .utf8) == "locked\n", "The other app holds the lock first")
+        return (file, process)
+    }
+    func lockHolder(_ file: URL) throws -> pid_t {
+        let (process, output) = try run(["--instance-lock-holder", file.path])
+        process.waitUntilExit()
+        return pid_t(String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+    }
+    let (file, other) = try holder("session", session: here)
+    let left = !InstanceLock.claim(file, settle: 0.1)
+    let kept = try lockHolder(file)
+    featureCheck(left && other.isRunning && kept == other.processIdentifier, "A launch beside an app in this session leaves it running")
+    other.terminate(); other.waitUntilExit()
+
+    let (endedFile, leftover) = try holder("ended", session: ended)
+    featureCheck(!InstanceLock.claim(endedFile, inLogin: { false }) && leftover.isRunning, "A launch outside the login session ends no app")
+    featureCheck(InstanceLock.claim(endedFile, inLogin: { true }))
+    leftover.waitUntilExit()
+    featureCheck(leftover.terminationReason == .uncaughtSignal && leftover.terminationStatus == SIGTERM, "An app of an ended session is ended as a logout would end it")
+    // Read last, as closing any descriptor of the file gives this process's lock up.
+    let taken = try lockHolder(endedFile), record = try String(contentsOf: endedFile, encoding: .utf8)
+    featureCheck(taken == getpid() && record == "\(getpid()) \(here)\n", "This launch takes the lock and writes down its session")
+    InstanceLock.release()
+
+    let (stubbornFile, stubborn) = try holder("stubborn", session: ended, ["--ignore-termination"])
+    featureCheck(InstanceLock.claim(stubbornFile, patience: 1, inLogin: { true }))
+    stubborn.waitUntilExit()
+    featureCheck(stubborn.terminationReason == .uncaughtSignal && stubborn.terminationStatus == SIGKILL, "One ignoring SIGTERM does not keep the lock")
+    let killed = try lockHolder(stubbornFile)
+    featureCheck(killed == getpid())
+    InstanceLock.release()
+
+    let (quitting, quitter) = try holder("quitting", session: here, ["--release-after", "0.3"])
+    featureCheck(InstanceLock.claim(quitting), "An app quitting leaves the lock to the next")
+    quitter.waitUntilExit()
+    featureCheck(quitter.terminationReason == .exit, "and is not signalled")
+    InstanceLock.release()
+
+    // A holder whose record is someone else's, as when it has not written its own yet.
+    let (unsaid, silent) = try holder("unsaid", session: ended)
+    try "1 \(ended)\n".write(to: unsaid, atomically: false, encoding: .utf8)
+    featureCheck(!InstanceLock.claim(unsaid, inLogin: { true }) && silent.isRunning, "One that does not say where it runs is left alone")
+    silent.terminate(); silent.waitUntilExit()
+
+    // A hard link of another name: a copy out of the bundle is not run once signed with a Developer ID, and a process run
+    // through a symbolic link keeps the name it points to. None across volumes.
+    let stranger = root.appendingPathComponent("stranger")
+    if (try? FileManager.default.linkItem(at: Bundle.main.executableURL!, to: stranger)) != nil {
+        let (strangerFile, foreign) = try holder("foreign", session: ended, as: stranger)
+        featureCheck(!InstanceLock.claim(strangerFile, inLogin: { true }) && foreign.isRunning, "Another program holding the file is not signalled")
+        foreign.terminate(); foreign.waitUntilExit()
+    }
+    print("PASS: instance lock left to an app of this session or one not saying where it runs, taken from one quitting or of an ended session (SIGTERM, SIGKILL), none ended from outside the login session or not gksdud")
+}
+
 func runPrereleaseTests() {
     let suite = "io.gksdud.channel-tests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
-    let tag = "pre-v1.3.0"
-    let preview = AppRelease(tag_name: tag, html_url: "https://github.com/codingnoye/gksdud/releases/tag/\(tag)", body: nil, draft: false, prerelease: true)
-    featureCheck(!preview.isNewer(than: "1.2.0"))
-    var completion: ((Data?, URLResponse?, Error?) -> Void)?
-    let checker = UpdateChecker(defaults: defaults, installedVersion: "1.2.0", channel: .stable, fetch: { request, done in
-        featureCheck(request.url?.path == "/repos/codingnoye/gksdud/releases" && request.url?.query == "per_page=100")
-        completion = done
-    })
-    checker.check()
-    completion?(try! JSONEncoder().encode([preview]), HTTPURLResponse(url: URL(string: "https://api.github.com")!, statusCode: 200, httpVersion: nil, headerFields: nil), nil)
-    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
-    featureCheck(checker.available == nil && checker.error == nil, "Prereleases are skipped")
-    print("PASS: release list endpoint and prerelease skipping")
-    runCanaryTests()
-}
-
-func runCanaryTests() {
     func release(_ tag: String, pre: Bool = true, draft: Bool = false) -> AppRelease {
-        AppRelease(tag_name: tag, html_url: "https://github.com/codingnoye/gksdud/releases/tag/\(tag)", body: "### 요약\n- \(tag)", draft: draft, prerelease: pre)
+        AppRelease(tag_name: tag, html_url: "https://github.com/codingnoye/gksdud/releases/tag/\(tag)", body: "### 요약\n- \(tag)", draft: draft, prerelease: pre,
+                   assets: [ReleaseAsset(name: "gksdud-\(tag.drop { !$0.isNumber }).zip", browser_download_url: "", size: 1)])
     }
-    let canary = release("canary-v1.3.0")
-    featureCheck(canary.channel == .canary && canary.versionString == "1.3.0" && canary.archiveName == "gksdud-dev-1.3.0-macos-universal.zip")
-    featureCheck(canary.isNewer(than: "1.2.0") && !release("canary-v1.3.0", pre: false).isNewer(than: "1.2.0"), "Canary releases are prereleases")
-    featureCheck(release("v1.3.0", pre: false).channel == .stable && !release("v1.3.0").isNewer(than: "1.2.0") && release("pre-v1.3.0").channel == nil)
-    let suite = "io.gksdud.canary-tests.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
-    // A stable release cached under the same defaults is not an update for canary.
-    defaults.set(try! JSONEncoder().encode([release("v9.0.0", pre: false)]), forKey: "updates.releases")
-    var completion: ((Data?, URLResponse?, Error?) -> Void)?
-    let checker = UpdateChecker(defaults: defaults, installedVersion: "1.2.0", channel: .canary, fetch: { request, done in
-        featureCheck(request.url?.path == "/repos/codingnoye/gksdud/releases" && request.url?.query == "per_page=100")
-        completion = done
-    })
-    featureCheck(checker.available == nil)
-    func respond(_ releases: [AppRelease]) {
+    let preview = release("v1.3.0.1"), canary = release("v1.3.0.1.5")
+    featureCheck(preview.channel == .prerelease && preview.versionString == "1.3.0.1" && preview.archiveName == "gksdud-1.3.0.1.zip")
+    featureCheck(canary.channel == .canary && canary.versionString == "1.3.0.1.5" && canary.archiveName == "gksdud-1.3.0.1.5.zip", "Canary is the same app")
+    featureCheck(preview.isNewer(than: "1.2.0") && preview.isNewer(than: "1.3.0") && !preview.isNewer(than: "1.3.0.1") && canary.isNewer(than: "1.3.0.1"))
+    featureCheck(!release("v1.3.0.1", pre: false).isNewer(than: "1.2.0.1") && !release("v1.3.0.1.1", pre: false).isNewer(than: "1.2.0.1")
+        && !release("v1.3.0").isNewer(than: "1.2.0") && !release("v1.3.0.0").isNewer(than: "1.2.0.1") && !release("v1.3.0.1.0").isNewer(than: "1.2.0.1")
+        && !release("pre-v1.3.0.1").isNewer(than: "1.2.0.1") && !release("canary-v1.3.0.1.1").isNewer(than: "1.2.0.1"),
+        "Prereleases are GitHub prereleases with four fields, canary releases with five, stable releases neither; old pre- and canary- tags are not read")
+    featureCheck(release("v1.3.0.2").isNewer(than: "1.3.0.1.5") && !canary.isNewer(than: "1.3.0.2"), "A canary between the prereleases around it")
+    featureCheck(UpdateChannel.allCases.map(\.rawValue) == CLI.channelNames && [BuildKind.dev, .canary, .prerelease, .stable].map(\.displayName) == ["gksdud-DEV", "gksdud-CAN", "gksdud", "gksdud"]
+        && [BuildKind.dev, .canary, .prerelease, .stable].map(\.channel) == [.canary, .canary, .prerelease, .stable], "A local build counts as canary")
+    var completion: ((Data?, URLResponse?, Error?) -> Void)?, requests = 0
+    func checker(_ installed: String, _ channel: UpdateChannel? = nil) -> UpdateChecker {
+        UpdateChecker(defaults: defaults, installedVersion: installed, channel: channel, developerID: true, fetch: { request, done in
+            featureCheck(request.url?.path == "/repos/codingnoye/gksdud/releases" && request.url?.query == "per_page=100")
+            requests += 1; completion = done
+        })
+    }
+    func respond(_ checker: UpdateChecker, _ releases: [AppRelease]) {
         checker.check(force: true)
         completion?(try! JSONEncoder().encode(releases), HTTPURLResponse(url: URL(string: "https://api.github.com")!, statusCode: 200, httpVersion: nil, headerFields: nil), nil)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
     }
-    respond([release("v2.0.0", pre: false), release("pre-v1.9.0"), release("canary-v1.4.0", draft: true), release("canary-v1.3.0"), release("canary-v1.3.1"), release("canary-v1.2.0")])
-    featureCheck(checker.pending.map(\.tag_name) == ["canary-v1.3.1", "canary-v1.3.0"] && checker.error == nil, "Canary releases only")
-    featureCheck(AppRelease.links(checker.summary).text == "v1.3.1\n* canary-v1.3.1\n\nv1.3.0\n* canary-v1.3.0", checker.summary)
-    featureCheck(UpdateChecker(defaults: defaults, installedVersion: "1.2.0", channel: .canary).available?.tag_name == "canary-v1.3.1")
-    respond([release("v2.0.0", pre: false)])
-    featureCheck(checker.available == nil && checker.error == nil, "No canary release yet is not an error")
-    print("PASS: canary releases, endpoint, newest canary, separate from stable")
+    let all = [release("v1.3.1", pre: false), release("v1.3.0.1.9"), release("v1.3.0.2"), release("v1.3.0.1"), release("v1.3.0", pre: false),
+               release("canary-v1.4.0"), release("v1.3.0.1.4", draft: true), release("pre-v1.2.0")]
+    let stable = checker("1.3.0", .stable)
+    respond(stable, all)
+    featureCheck(stable.pending.map(\.tag_name) == ["v1.3.1"] && stable.announced?.tag_name == "v1.3.1" && stable.error == nil, "Stable takes stable releases only")
+    let pre = checker("1.3.0.1", .prerelease)
+    featureCheck(pre.pending.map(\.tag_name) == ["v1.3.1", "v1.3.0.2"] && pre.available?.tag_name == "v1.3.1" && pre.announced?.tag_name == "v1.3.1",
+        "Prerelease takes the higher of a newer prerelease and stable release, from the releases of every channel kept")
+    respond(pre, [release("v1.3.0.2"), release("v1.3.0.1.9"), release("v1.3.0", pre: false)])
+    featureCheck(pre.available?.tag_name == "v1.3.0.2" && pre.available?.archiveName == "gksdud-1.3.0.2.zip" && pre.announced == nil,
+        "Then the next prerelease, which the menu bar leaves alone")
+    let fromCanary = checker("1.3.0.1.5", .prerelease)
+    respond(fromCanary, all)
+    featureCheck(fromCanary.pending.map(\.tag_name) == ["v1.3.1", "v1.3.0.2"], "A canary build moved to prerelease takes the next prerelease")
+    let canaryChecker = checker("1.3.0.1", .canary)
+    featureCheck(canaryChecker.pending.map(\.tag_name) == ["v1.3.0.1.9"] && canaryChecker.announced?.tag_name == "v1.3.0.1.9", "Canary takes canary releases only")
+    func commit(_ hash: String) -> String { "[\(hash)](https://github.com/codingnoye/gksdud/commit/\(hash)00000000)" }
+    var commits = release("v1.3.0.1.12")
+    commits = AppRelease(tag_name: commits.tag_name, html_url: commits.html_url, body: "### 요약\n- \(commit("abc1234")) [FEAT] 업데이트 채널 (#81)\n- \(commit("def5678")) [문서](https://example.com/x) 오타 수정\n\n### 카나리아\n설치 안내",
+                         draft: false, prerelease: true)
+    respond(canaryChecker, [commits, release("v1.3.0.1.9", pre: true), release("v1.3.1", pre: false)])
+    let shown = AppRelease.links(canaryChecker.summary)
+    featureCheck(shown.text == "abc1234 [FEAT] 업데이트 채널 (#81)\ndef5678 문서 오타 수정\nv1.3.0.1.9", "A canary shows its commits, hash and title, not its version: \(shown.text)")
+    featureCheck(shown.links.map(\.url.absoluteString) == ["https://github.com/codingnoye/gksdud/commit/abc123400000000", "https://github.com/codingnoye/gksdud/commit/def567800000000"])
+    featureCheck(release("v1.3.0.1.3", pre: true).commits == ["v1.3.0.1.3"] && AppRelease(tag_name: "v1.3.0.1.3", html_url: "", body: nil, draft: false, prerelease: true).commits == ["v1.3.0.1.3"])
+    respond(canaryChecker, [release("v1.3.1", pre: false), release("v1.3.0.2")])
+    featureCheck(canaryChecker.available == nil && canaryChecker.error == nil, "No canary release yet is not an error")
+    // A stable release installed on prerelease keeps taking prereleases; the channel chosen is kept.
+    featureCheck(checker("1.3.1").channel == BuildKind.current.channel, "The build's own channel until one is chosen")
+    pre.keepChannel()
+    featureCheck(checker("1.3.1").channel == .prerelease)
+    let chosen = checker("1.3.1")
+    requests = 0
+    var changes = 0
+    chosen.onChange = { changes += 1 }
+    chosen.select(.canary)
+    featureCheck(chosen.channel == .canary && checker("1.3.1").channel == .canary && requests == 1 && changes >= 1, "Choosing checks again")
+    chosen.select(.canary)
+    featureCheck(requests == 1, "The same channel again is nothing to do")
+    // A self-signed build takes the Apple-signed build of its own version; a local build, numbered like that canary, does not.
+    var signedCanary = release("v1.3.0.1.9")
+    signedCanary.assets = [ReleaseAsset(name: "gksdud-1.3.0.1.9.zip", browser_download_url: "", size: 1)]
+    defaults.set(try! JSONEncoder().encode([signedCanary]), forKey: "updates.cache")
+    featureCheck(UpdateChecker(defaults: defaults, installedVersion: "1.3.0.1.9", channel: .canary, build: .canary, developerID: false).available != nil
+        && UpdateChecker(defaults: defaults, installedVersion: "1.3.0.1.9", channel: .canary, build: .dev, developerID: false).available == nil)
+    featureCheck([("dev", "2.0.1.3.7"), ("canary", "2.0.1.3.7"), (nil, "2.0.1.2"), (nil, "2.0.1"), ("other", "2.0.1"), (nil, nil)].map { BuildKind(channel: $0, version: $1) }
+        == [.dev, .canary, .prerelease, .stable, .stable, .stable], "The build from Info.plist")
+    // Prerelease and canary builds keep their channel from the first launch; stable and local builds do not.
+    for (build, kept) in [(BuildKind.prerelease, "prerelease"), (.canary, "canary"), (.stable, nil), (.dev, nil)] as [(BuildKind, String?)] {
+        defaults.removeObject(forKey: "updates.channel")
+        let launched = UpdateChecker(defaults: defaults, installedVersion: "1.3.0.1", build: build)
+        featureCheck(defaults.string(forKey: "updates.channel") == kept && launched.channel == build.channel, "\(build)")
+    }
+    defaults.set("stable", forKey: "updates.channel")
+    featureCheck(UpdateChecker(defaults: defaults, installedVersion: "1.3.0.1", build: .canary).channel == .stable, "What was chosen stays")
+    // An older app's cache, of its channel only, shows until the check it brings forward.
+    let migrated = UserDefaults(suiteName: suite + ".old")!
+    defer { migrated.removePersistentDomain(forName: suite + ".old") }
+    let checked = Date(timeIntervalSince1970: 500_000)
+    migrated.set(try! JSONEncoder().encode([release("v1.3.1", pre: false)]), forKey: "updates.releases")
+    migrated.set(checked.addingTimeInterval(80_000), forKey: "updates.nextCheck")
+    let old = UpdateChecker(defaults: migrated, installedVersion: "1.3.0", channel: .stable, now: { checked }, fetch: { _, done in requests += 1; completion = done })
+    featureCheck(old.available?.tag_name == "v1.3.1")
+    requests = 0; old.check()
+    featureCheck(requests == 1, "Checked at once after the update")
+    completion?(try! JSONEncoder().encode(all), HTTPURLResponse(url: URL(string: "https://api.github.com")!, statusCode: 200, httpVersion: nil, headerFields: nil), nil)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+    featureCheck(migrated.data(forKey: "updates.releases") == nil && migrated.data(forKey: "updates.cache") != nil && old.releases.contains { $0.channel == .canary })
+    print("PASS: release list endpoint, the channel's releases, prerelease taking stable releases, what the menu bar shows, the chosen channel kept")
 }
 
 func runOptionRepeatTests() {
@@ -902,29 +1083,42 @@ func runAddedSourceTests() {
     let enabled = [abc, ko, ja, zh]
     func cycle(_ current: InputSourceIdentity, _ order: [String] = ["ko2", "abc", "ja"], enabled: [InputSourceIdentity] = enabled,
                history: SourceHistory = SourceHistory()) -> String? {
-        addedSourceTarget(separateKey: false, current: current, mode: .cycle, cycle: order, separate: nil, enabled: enabled, history: history)?.id
+        cycleTarget(current: current, cycle: order, enabled: enabled, history: history)?.id
     }
-    featureCheck(cycle(ko) == "abc" && cycle(abc) == "ja" && cycle(ja) == "ko2", "The Korean/English key goes round the list and back")
+    featureCheck(cycle(ko) == "abc" && cycle(abc) == "ja" && cycle(ja) == "ko2", "The Korean/English key goes round the cycle and back")
     featureCheck(cycle(ko3, enabled: enabled + [ko3]) == "abc", "Another Korean layout takes Korean's place")
+    featureCheck(cycle(ko3, ["ko2", "ko3", "abc"], enabled: enabled + [ko3]) == "abc" && cycle(ko, ["ko2", "ko3", "abc"], enabled: enabled + [ko3]) == "ko3",
+        "Korean sources in the cycle go by their own IDs")
     var history = SourceHistory()
     for id in ["abc", "ja", "zh"] { history.note(id) }
-    featureCheck(cycle(zh, history: history) == "ja", "From outside the list it resumes at the most recent entry")
+    featureCheck(cycle(zh, history: history) == "ja", "From outside the cycle it resumes at the most recent entry")
     featureCheck(cycle(zh) == "ko2", "or at the first one without history")
-    featureCheck(cycle(ko, ["ko2", "gone", "abc"]) == "abc", "Sources macOS no longer offers are skipped")
-    featureCheck(cycle(ko, ["ko2", "gone"]) == nil, "Fewer than two leaves the system shortcut alone")
-    featureCheck(addedSourceTarget(separateKey: true, current: ko, mode: .cycle, cycle: ["ko2", "abc"], separate: "zh", enabled: enabled, history: history) == nil)
-    func separate(_ current: InputSourceIdentity, key: Bool, source: String? = "zh", enabled: [InputSourceIdentity] = enabled + [us],
-                  history: SourceHistory = SourceHistory()) -> String? {
-        addedSourceTarget(separateKey: key, current: current, mode: .separate, cycle: [], separate: source, enabled: enabled, history: history)?.id
-    }
+    featureCheck(cycle(ko, ["ko2", "gone", "abc"]) == "abc" && cycle(ko, enabled: [ko, ja, zh]) == "ja", "Sources gone or turned off are skipped")
+    featureCheck(cycle(ko, ["ko2", "gone"]) == nil && cycle(ko, []) == nil, "Fewer than two leaves the system shortcut alone")
+    let bare = InputSourceIdentity(id: "bare", language: ""), plain = InputSourceIdentity(id: "plain", language: "")
+    featureCheck(cycle(bare, ["ko2", "plain", "abc"], enabled: enabled + [bare, plain], history: history) == "abc"
+        && cycle(plain, ["ko2", "plain", "abc"], enabled: enabled + [bare, plain]) == "abc",
+        "Sources that name no language are not taken for each other")
     var recent = SourceHistory()
     for id in ["abc", "ko2", "us", "zh"] { recent.note(id) }
-    featureCheck(separate(ko, key: false, history: recent) == "us" && separate(abc, key: false, history: recent) == "ko2",
-        "The Korean/English key goes between the most recent Korean and English")
-    featureCheck(separate(zh, key: false, history: recent) == "us", "and from the added source back to the most recent of them")
-    featureCheck(separate(ko, key: true) == "zh" && separate(abc, key: true) == "zh" && separate(ja, key: true) == "zh", "The separate key goes to its source")
-    featureCheck(separate(zh, key: true, history: recent) == "us", "and back to the most recent Korean or English")
-    featureCheck(separate(ko, key: true, source: "gone") == nil && separate(ko, key: true, source: nil) == nil, "A source that is gone does nothing")
+    func key(_ id: String, _ current: InputSourceIdentity, returns: Bool = true, history: SourceHistory = SourceHistory()) -> String? {
+        keySourceTarget(id, current: current, returns: returns, enabled: enabled + [us], history: history)?.id
+    }
+    featureCheck(key("zh", ko) == "zh" && key("zh", abc) == "zh" && key("zh", ja) == "zh", "A source's key goes to its source")
+    featureCheck(key("ko2", abc) == "ko2" && key("abc", ko) == "abc", "Korean and English sources have keys too")
+    featureCheck(key("zh", zh, history: recent) == "us" && key("ko2", ko, history: recent) == "zh", "Pressed there again, back to the source before it")
+    featureCheck(key("zh", zh, returns: false, history: recent) == nil, "or nothing with that off")
+    featureCheck(key("gone", ko) == nil, "A source that is gone or turned off does nothing")
+    func toggle(_ current: InputSourceIdentity) -> String? { languageToggleTarget(current: current, enabled: enabled + [us], history: recent)?.id }
+    featureCheck(toggle(ko) == "us" && toggle(abc) == "ko2" && toggle(zh) == "us", "Without added sources Korean and English go back and forth")
+    featureCheck(movedCycle(["a", "off", "b", "c"], visible: ["a", "b", "c"], moving: "c", to: 0) == ["c", "off", "a", "b"],
+        "Dragged to the top; a source turned off keeps its place")
+    featureCheck(movedCycle(["a", "b", "c"], visible: ["a", "b", "c"], moving: "a", to: 3) == ["b", "c", "a"]
+        && movedCycle(["a", "b", "c"], visible: ["a", "b", "c"], moving: "a", to: 1) == ["a", "b", "c"]
+        && movedCycle(["a", "b", "c"], visible: ["a", "b", "c"], moving: "x", to: 0) == ["a", "b", "c"], "Dropped below itself, or not a member")
+    featureCheck(sourceDisplayTitle("두벌식", provider: "구름 입력기") == "두벌식 · 구름 입력기"
+        && sourceDisplayTitle("ABC", provider: nil) == "ABC" && sourceDisplayTitle("ABC", provider: "")  == "ABC"
+        && sourceDisplayTitle("Gureum Han2", provider: "gureum") == "Gureum Han2", "An input method's name follows its mode's, once")
     var capped = SourceHistory()
     for index in 0..<20 { capped.note("s\(index)") }
     capped.note("s19"); capped.note("s18")
@@ -952,17 +1146,99 @@ func runAddedSourceTests() {
         "Into Korean the next layout is set up, at the cost of another input method's syllable")
     featureCheck(plan(ja, abc, next: "ko2", previous: "abc") == SwitchPlan(selections: [], risky: false))
     featureCheck(plan(abc, ko, next: "abc", previous: "ko2") == SwitchPlan(selections: [], risky: false), "Back to Korean from its layout is the shortcut alone")
+    var interruptedHistory = SourceHistory([abc.id, ko.id, ja.id])
+    interruptedHistory.invalidatePrevious()
+    interruptedHistory.note(abc.id)
+    featureCheck(plan(abc, ko, next: abc.id, previous: interruptedHistory.previous(of: abc.id))
+        == SwitchPlan(selections: [ko.id, abc.id], risky: false),
+        "After interrupted setup, establish Korean even if recency says it was previous but the native previous source is Japanese")
+    featureCheck(interruptedHistory.mostRecent([ko, ja]) == ko && interruptedHistory.ids == [abc.id, ko.id, ja.id],
+        "Invalidating the native previous destination preserves cycle and separate-key recency")
+    interruptedHistory.note(ko.id); interruptedHistory.note(abc.id)
+    interruptedHistory.preparedPrevious(); interruptedHistory.note(ko.id)
+    featureCheck(interruptedHistory.previous(of: ko.id) == abc.id
+        && plan(ko, abc, next: ko.id, previous: interruptedHistory.previous(of: ko.id)).selections.isEmpty,
+        "A prepared switch restores a known English/Korean pair without forcing every subsequent switch through setup")
+    var externalHistory = SourceHistory([abc.id, zh.id, ko.id])
+    featureCheck(externalHistory.validatedPrevious(of: abc.id, system: [abc.id, ko.id, zh.id]) == ko.id
+        && externalHistory.ids == [abc.id, zh.id, ko.id],
+        "A missed intermediate notification does not make recency the native shortcut destination")
+    featureCheck(externalHistory.validatedPrevious(of: abc.id, system: [ko.id, abc.id]) == nil
+        && externalHistory.validatedPrevious(of: abc.id, system: [abc.id]) == nil,
+        "A stale or incomplete system history cannot establish a previous source")
+    externalHistory.invalidatePrevious()
+    featureCheck(externalHistory.validatedPrevious(of: abc.id, system: [abc.id, ko.id]) == nil,
+        "An interrupted switch keeps its uncertainty even when system history is available")
+    var arrival = SourceArrival(target: ko.id, origin: abc.id)
+    arrival.observe(abc.id, at: 1)
+    arrival.observe(ko.id, at: 1.01)
+    featureCheck(!arrival.settled(ko.id, at: 1.02), "A brief target observation cannot release the next switch")
+    arrival.observe(abc.id, at: 1.025)
+    featureCheck(arrival.sawTarget && arrival.observed != arrival.target && !arrival.settled(ko.id, at: 1.1),
+        "A target that appeared then drifted away is not a completed arrival")
+    featureCheck(arrival.settled(abc.id, at: 1.1), "An external selection can settle without forcing the old target back")
+    arrival.observe(ko.id, at: 2)
+    arrival.observe(ko.id, at: 2.01)
+    featureCheck(arrival.settled(ko.id, at: 2.04) && !arrival.settled(abc.id, at: 2.04),
+        "Duplicate notices do not postpone an arrival, and completion checks the source again")
+    var nextFailure = NextSourceFailure()
+    nextFailure.failed("F13", at: 10, attempt: 1)
+    featureCheck(!nextFailure.allows("F13", at: 14) && nextFailure.allows("F16", at: 11)
+        && nextFailure.allows("F13", at: 15), "A temporarily stalled shortcut is retried without resetting activation")
+    nextFailure.failed("F13", at: 11, attempt: 1)
+    featureCheck(nextFailure.allows("F13", at: 15), "One pulse that changed nothing and then went elsewhere fails once")
+    nextFailure.failed("F13", at: 15, attempt: 2)
+    featureCheck(!nextFailure.allows("F13", at: 34) && nextFailure.allows("F13", at: 35), "Failing again right after, it waits longer")
+    for attempt in 3...9 { nextFailure.failed("F13", at: 100, attempt: attempt) }
+    featureCheck(!nextFailure.allows("F13", at: 699) && nextFailure.allows("F13", at: 700), "but is always tried again")
+    nextFailure.failed("F16", at: 700, attempt: 10)
+    featureCheck(!nextFailure.allows("F16", at: 704) && nextFailure.allows("F16", at: 705), "Another F-key starts over")
+    nextFailure.failed("F13", at: 20); nextFailure.clear()
+    nextFailure.failed("F13", at: 30)
+    featureCheck(nextFailure.allows("F13", at: 35), "An arrival in between starts over as well")
+    nextFailure.clear()
+    featureCheck(nextFailure.key == nil && nextFailure.allows("F13", at: 20), "A late successful arrival clears the backoff")
+    let selectorDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("gksdud-selector-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: selectorDirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: selectorDirectory) }
+    let selector = selectorDirectory.appendingPathComponent("selector")
+    func selectorScript(_ body: String) {
+        try! ("#!/bin/sh\n" + body + "\n").write(to: selector, atomically: true, encoding: .utf8)
+        try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: selector.path)
+    }
+    selectorScript("exit 0")
+    featureCheck(selectSourcesInHelpers(["test"], executable: selector, canContinue: { true }), "A fresh selector reports its successful exit")
+    selectorScript("exit 1")
+    featureCheck(!selectSourcesInHelpers(["test"], executable: selector, canContinue: { true }), "A failed selector never authorizes a pulse")
+    selectorScript("exec /bin/sleep 30")
+    var cancellationChecks = 0
+    featureCheck(!selectSourcesInHelpers(["test"], executable: selector, canContinue: { cancellationChecks += 1; return false })
+        && cancellationChecks > 0, "A cancelled request stops and reaps its selector")
+    let selectorStarted = ProcessInfo.processInfo.systemUptime
+    featureCheck(!selectSourcesInHelpers(["test"], executable: selector, canContinue: { true })
+        && ProcessInfo.processInfo.systemUptime - selectorStarted < 4, "A stuck selector is bounded rather than blocking input indefinitely")
+    let spent = ProcessInfo.processInfo.systemUptime
+    featureCheck(!selectSourcesInHelpers(["test"], executable: selector, until: spent, canContinue: { true })
+        && ProcessInfo.processInfo.systemUptime - spent < 0.5, "A selection after the switch's time is up does not wait again")
+    // Selectors start together, and each selects only when told: in order, and none after one failed or was cancelled.
+    let selected = selectorDirectory.appendingPathComponent("selected")
+    func selectedIDs() -> String { (try? String(contentsOf: selected, encoding: .utf8)) ?? "" }
+    selectorScript("/bin/dd bs=1 count=1 >/dev/null 2>&1; [ \"$2\" = fails ] && exit 1; echo \"$2\" >> '\(selected.path)'")
+    featureCheck(selectSourcesInHelpers(["a", "b", "c"], executable: selector, canContinue: { true }) && selectedIDs() == "a\nb\nc\n",
+        "Selectors started together select in order")
+    try? FileManager.default.removeItem(at: selected)
+    featureCheck(!selectSourcesInHelpers(["a", "fails", "c"], executable: selector, canContinue: { true }) && selectedIDs() == "a\n",
+        "A selector waiting behind a failed one never selects")
+    try? FileManager.default.removeItem(at: selected)
+    featureCheck(!selectSourcesInHelpers(["a", "b"], executable: selector, canContinue: { selectedIDs().isEmpty }) && selectedIDs() == "a\n",
+        "A switch cancelled after one selection stops the selector still waiting")
+    featureCheck(selectSourcesInHelpers([], executable: selector, canContinue: { true }), "No selection needs no selector")
     featureCheck(plan(ko, zh, next: "ko2", previous: "abc") == SwitchPlan(selections: ["zh", "ko2"], risky: false))
     featureCheck(plan(ko, abc, next: "ja", previous: "ja") == SwitchPlan(selections: ["abc", "ko2"], risky: true)
         && plan(ko, abc, next: nil, previous: nil).risky, "Only a lost setup leaves Korean's syllable at risk")
-    featureCheck(reselectsTarget(landed: false, current: "ja", origin: "ja", targetIsLayout: true), "A switch that did not land ends on its layout")
-    featureCheck(!reselectsTarget(landed: true, current: "ja", origin: "ja", targetIsLayout: true), "Back where it started after it landed stays there")
-    featureCheck(!reselectsTarget(landed: false, current: "abc", origin: "ja", targetIsLayout: true)
-        && !reselectsTarget(landed: false, current: "ja", origin: "ja", targetIsLayout: false), "Elsewhere, or toward an input method, nothing is selected")
-    featureCheck(!waitsBetweenSelections(bundles: ["com.apple.inputmethod.Korean", "com.apple.keyboardlayout.all", nil], always: false)
-        && waitsBetweenSelections(bundles: ["com.apple.inputmethod.Korean", "com.tencent.inputmethod.wetype"], always: false),
-        "Selections wait for each other only around a third-party input method")
-    featureCheck(waitsBetweenSelections(bundles: ["com.apple.inputmethod.Korean"], always: true), "Compatibility mode waits for any")
+    featureCheck(!involvesThirdParty(["com.apple.inputmethod.Korean", "com.apple.keyboardlayout.all", nil])
+        && involvesThirdParty(["com.apple.inputmethod.Korean", "com.tencent.inputmethod.wetype"]),
+        "Selections have processes of their own only around a third-party input method")
     // Notifications for a source already handled.
     var notifications = SourceNotifications()
     featureCheck(notifications.handles("abc", addedSources: true) && !notifications.handles("abc", addedSources: true), "With added sources a repeat is skipped")
@@ -979,20 +1255,50 @@ func runAddedSourceTests() {
                                     ["KeyboardLayout Name": "ABC – AZERTY"], ["KeyboardLayout Name": "Removed"], ["KeyboardLayout Name": "U.S."]]
     featureCheck(systemHistory(entries, sources: infos) == ["com.apple.inputmethod.Korean.2SetKorean", "com.apple.keylayout.US",
         "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese", "com.apple.keylayout.ABC-AZERTY"], "Entries map to sources until one does not")
-    print("PASS: added input sources: cycle order, other layouts, outside the list, missing sources, separate key and back, history, badges, switch plans, landing, notifications, system history")
+    // The earlier cycle-or-separate choice: separate kept Korean and English on the Korean/English key, and its source's key.
+    let migrateSuite = "io.gksdud.added-migrate-tests.\(UUID().uuidString)", migrateDefaults = UserDefaults(suiteName: migrateSuite)!
+    defer { migrateDefaults.removePersistentDomain(forName: migrateSuite) }
+    let migrating = Engine(defaults: migrateDefaults, discover: { [] })
+    migrating.accessibilityTrusted = { true }
+    featureCheck(!migrating.sourceKeyReturns, "Going back with a source's key is off until chosen")
+    migrateDefaults.set(1, forKey: "addedSourceMode"); migrateDefaults.set("zh", forKey: "separateSource")
+    migrateDefaults.set(NSNumber(value: spaceCombos[2]), forKey: "separateKey")
+    migrating.migrateAddedSources(enabled: enabled + [us], history: SourceHistory(["zh", "us", "ko2"]))
+    featureCheck(migrating.cycleSources == ["ko2", "us"] && migrating.sourceKeys == ["zh": spaceCombos[2]] && migrating.sourceKeyReturns
+        && ["addedSourceMode", "separateSource", "separateKey"].allSatisfy { migrateDefaults.object(forKey: $0) == nil }, "Separate becomes a cycle of the most recent Korean and English, and a key")
+    migrateDefaults.removeObject(forKey: "sourceKeyReturns")
+    migrateDefaults.set(0, forKey: "addedSourceMode"); migrateDefaults.set("ja", forKey: "separateSource")
+    migrating.migrateAddedSources(enabled: enabled)
+    featureCheck(migrating.cycleSources == ["ko2", "us"] && migrating.sourceKeys == ["zh": spaceCombos[2]]
+        && migrateDefaults.object(forKey: "separateSource") == nil && !migrating.sourceKeyReturns,
+        "Cycling keeps its cycle and drops the unused separate settings; going back stays off")
+    migrating.migrateAddedSources(enabled: [])
+    featureCheck(migrating.cycleSources == ["ko2", "us"], "Once only")
+    migrating.setSourceKey(spaceCombos[2], for: "ja")
+    featureCheck(migrating.sourceKeys == ["ja": spaceCombos[2]], "One source per key")
+    migrating.setSourceKey(sources[1], for: "ja"); migrating.setSourceKey(sources[3], for: "abc")
+    featureCheck(migrating.sourceKeys == ["ja": sources[1], "abc": sources[3]] && migrating.usedSourceKeys.isEmpty, "Unused while added sources are off")
+    migrateDefaults.set(true, forKey: "addedSources"); migrating.disabledSources = ["abc"]
+    featureCheck(migrating.usedSourceKeys == ["ja": sources[1]] && migrating.sourceKeyTargets.mapValues(\.name) == [sources[1]: "F18"],
+        "A source turned off leaves its key unused")
+    migrating.disabledSources = []
+    featureCheck(migrating.sourceKeyTargets.mapValues(\.name) == [sources[1]: "F18", sources[3]: "F17"] && migrating.sourceKeyMappings.count == 2,
+        "Each single key on an F-key of its own")
+    print("PASS: added input sources: cycle order, other layouts, exact IDs, outside the cycle, missing and turned-off sources, sources' keys and back, history, badges, switch plans, landing, notifications, system history, earlier settings")
 }
 // Drives the running gksdud with its switch keys, then reads the input source and what this probe's text view receives.
 // Launch the test app from build.sh, signed like the installed one, so it has gksdud's Accessibility permission:
 // open -n -W --stdout <file> <test app> --args --probe-input-sources
-// Needs Korean, English and one more input source. It turns added sources on in the running app's settings, which this
-// probe shares, and puts them back afterwards. Letters go only to this probe; switch keys go only while it is frontmost.
+// Needs Korean, English and one more input source. It turns added sources, long press and case preservation on in the
+// running app's settings, which this probe shares, and puts them back afterwards. Letters go only to this probe; switch keys
+// go only while it is frontmost.
 func probeInputSources() throws {
     func failure(_ code: Int, _ message: String) -> NSError { NSError(domain: "probe", code: code, userInfo: [NSLocalizedDescriptionKey: message]) }
     let app = NSApplication.shared
     app.setActivationPolicy(.regular); app.finishLaunching()
     guard AXIsProcessTrusted() else { throw failure(1, "Launch the gksdud bundle with open -n so the probe has its accessibility permission.") }
     let saved = UserDefaults.standard
-    let target = targets.first { $0.name == saved.string(forKey: "target") } ?? targets[6]
+    let target = switchTargets.first { $0.name == saved.string(forKey: "target") } ?? targets[6]
     guard NSRunningApplication.runningApplications(withBundleIdentifier: UpdateValidation.identifier).contains(where: { $0.processIdentifier != getpid() }),
           saved.object(forKey: "active") == nil || saved.bool(forKey: "active") else { throw failure(2, "Run gksdud with activation on first.") }
     let suite = "io.gksdud.sources-probe.\(UUID().uuidString)"
@@ -1001,10 +1307,11 @@ func probeInputSources() throws {
     let enabled = delegate.enabledSources()
     guard let ko = enabled.first(where: isKorean), let en = enabled.first(where: isEnglish),
           let foreign = enabled.first(where: { !isKorean($0) && !isEnglish($0) }),
-          let korean = AppDelegate.sourceForID(ko.id), let english = AppDelegate.sourceForID(en.id) else {
+          let korean = AppDelegate.sourceForID(ko.id), let english = AppDelegate.sourceForID(en.id),
+          let other = AppDelegate.sourceForID(foreign.id) else {
         defaults.removePersistentDomain(forName: suite); throw failure(3, "Korean, English and one more input source are required.")
     }
-    let keys = ["addedSources", "addedSourceMode", "cycleSources", "separateSource", "separateKey"]
+    let keys = ["addedSources", "cycleSources", "sourceKeys", "disabledSources", "sourceKeyReturns", "longPressCapsLock", "preserveCapsLock"]
     let backup = keys.map { saved.object(forKey: $0) }
     let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
     panel.title = "gksdud 입력 소스 추가 실험"
@@ -1018,13 +1325,16 @@ func probeInputSources() throws {
             if let event = app.nextEvent(matching: .any, until: Date(timeIntervalSinceNow: 0.005), inMode: .default, dequeue: true) { app.sendEvent(event) }
         }
     }
+    let savedCaps = CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift)
     defer {
         for (key, value) in zip(keys, backup) { saved.set(value, forKey: key) }
+        try? setCapsLock(savedCaps)
         text.inputContext?.discardMarkedText(); _ = TISSelectInputSource(savedSource); pump(0.3)
         panel.orderOut(nil); previousApp?.activate(options: [])
         defaults.removePersistentDomain(forName: suite)
     }
-    panel.makeKeyAndOrderFront(nil); panel.makeFirstResponder(text); app.activate(ignoringOtherApps: true); pump(0.5)
+    // Right after this app launches, a switch after the sources are reordered can miss it, so it waits a little.
+    panel.makeKeyAndOrderFront(nil); panel.makeFirstResponder(text); app.activate(ignoringOtherApps: true); pump(5)
     func frontmost() -> Bool { panel.isKeyWindow && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
     func focus() throws {
         guard !frontmost() else { return }
@@ -1048,22 +1358,33 @@ func probeInputSources() throws {
         for code in codes { for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)!.postToPid(getpid()) }; pump(0.06) }
         pump(0.2)
     }
+    // Held past the long press.
+    func hold(_ code: Int) throws {
+        try focus()
+        CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!.post(tap: .cghidEventTap); pump(0.8)
+        CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)!.post(tap: .cghidEventTap); pump(0.6)
+    }
     // This app's own selection reaches its input, unlike one from the background.
     func start(_ source: TISInputSource) throws {
         try focus(); text.inputContext?.discardMarkedText(); text.string = ""
         _ = TISSelectInputSource(source == english ? korean : english); pump(0.3)
         _ = TISSelectInputSource(source); pump(0.5)
     }
+    var caps: Bool { CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift) }
     var passed = 0, total = 0
     func expect(_ name: String, _ source: InputSourceIdentity, _ typed: (String) -> Bool) {
         let current = delegate.currentSource?.id ?? "", ok = current == source.id && typed(text.string)
         total += 1; if ok { passed += 1 }
         print("PROBE \(ok ? "PASS" : "FAIL"): \(name), expected=\(source.id), actual=\(current) text=\(text.string.debugDescription)")
     }
-    // Typing in the added source gives neither plain letters nor Hangul.
-    func foreignText(_ text: String) -> Bool { !text.hasSuffix("ka") && !text.unicodeScalars.contains { (0x3131...0xD7A3).contains($0.value) } }
+    // Typing in the added source gives neither plain letters nor Hangul; pinyin's letters are still being composed.
+    func foreignText(_ typed: String) -> Bool {
+        (!typed.hasSuffix("ka") || text.hasMarkedText()) && !typed.unicodeScalars.contains { (0x3131...0xD7A3).contains($0.value) }
+    }
     let (g, k, a) = (kVK_ANSI_G, kVK_ANSI_K, kVK_ANSI_A), space = kVK_Space
-    saved.set(true, forKey: "addedSources"); saved.set(AddedSourceMode.cycle.rawValue, forKey: "addedSourceMode")
+    saved.set(true, forKey: "addedSources"); saved.set(false, forKey: "longPressCapsLock"); saved.set(false, forKey: "preserveCapsLock")
+    for key in ["sourceKeys", "disabledSources"] { saved.removeObject(forKey: key) }
+    saved.set(true, forKey: "sourceKeyReturns")
     saved.set([ko.id, en.id, foreign.id], forKey: "cycleSources"); pump(1.2)
     try start(korean); try type([g])
     try press(target.keyCode); try type([k, a])
@@ -1076,19 +1397,19 @@ func probeInputSources() throws {
     try type([g]); try press(target.keyCode); try type([k, a])
     // The next syllable takes ㅎ as its final consonant, and it still goes along.
     expect("cycle: second round, Korean composing -> English", en) { $0 == "핳ka" }
-    saved.set(AddedSourceMode.separate.rawValue, forKey: "addedSourceMode"); saved.set(foreign.id, forKey: "separateSource")
-    saved.set(NSNumber(value: spaceCombos[2]), forKey: "separateKey"); pump(1.2)
+    // Korean and English on the Korean/English key, and the other source on a key of its own.
+    saved.set([ko.id, en.id], forKey: "cycleSources"); saved.set([foreign.id: NSNumber(value: spaceCombos[2])], forKey: "sourceKeys"); pump(1.2)
     try start(korean)
     try press(space, .maskAlternate); try type([k, a])
-    expect("separate: Korean -> \(foreign.id)", foreign, foreignText)
+    expect("key: Korean -> \(foreign.id)", foreign, foreignText)
     text.inputContext?.discardMarkedText(); text.string = ""
     try press(space, .maskAlternate); try type([g, k])
-    expect("separate: back to Korean", ko) { $0 == "하" }
+    expect("key: back to Korean", ko) { $0 == "하" }
     // The way back set English up as the shortcut's previous source, so Korean's syllable in progress goes along.
     text.string = ""; try type([g]); try press(target.keyCode); try type([k, a])
-    expect("separate: Korean composing -> English after it", en) { $0 == "ㅎka" }
+    expect("key: Korean composing -> English after it", en) { $0 == "ㅎka" }
     text.string = ""; try press(space, .maskAlternate); try press(space, .maskAlternate); try type([k, a])
-    expect("separate: there and back to English", en) { $0 == "ka" }
+    expect("key: there and back to English", en) { $0 == "ka" }
     // Pressed again before each switch lands: twice comes back, three times goes.
     func quick(_ times: Int) throws {
         try focus()
@@ -1102,9 +1423,39 @@ func probeInputSources() throws {
         pump(0.8)
     }
     try start(korean); try quick(2); try type([g, k])
-    expect("separate: twice quickly comes back", ko) { $0 == "하" }
+    expect("key: twice quickly comes back", ko) { $0 == "하" }
     text.string = ""; try quick(3); try type([k, a])
-    expect("separate: three times quickly goes", foreign, foreignText)
+    expect("key: three times quickly goes", foreign, foreignText)
+    saved.set(false, forKey: "sourceKeyReturns"); pump(0.3)
+    text.inputContext?.discardMarkedText(); text.string = ""; try press(space, .maskAlternate); try type([k, a])
+    expect("key: pressed again with going back off stays", foreign, foreignText)
+    saved.set(true, forKey: "sourceKeyReturns")
+    // A Korean source's key goes there from anywhere, and back.
+    saved.set([ko.id: NSNumber(value: spaceCombos[2])], forKey: "sourceKeys"); saved.set([en.id, foreign.id], forKey: "cycleSources"); pump(1.2)
+    try start(english); try press(space, .maskAlternate); try type([g, k])
+    expect("Korean's key: English -> Korean", ko) { $0 == "하" }
+    text.string = ""; try press(target.keyCode); try type([k, a])
+    expect("Korean outside the cycle: back to it at English", en) { $0 == "ka" }
+    text.string = ""; try press(target.keyCode); try press(space, .maskAlternate); try type([g, k])
+    expect("Korean's key: \(foreign.id) -> Korean", ko) { $0 == "하" }
+    // Long press ends in English upper- or lowercase from any source, and case preservation keeps English's case past others.
+    saved.set([ko.id, en.id, foreign.id], forKey: "cycleSources"); saved.removeObject(forKey: "sourceKeys")
+    saved.set(true, forKey: "longPressCapsLock"); saved.set(true, forKey: "preserveCapsLock"); pump(1.2)
+    try? setCapsLock(false); pump(0.2)
+    try start(other); text.string = ""; try hold(target.keyCode); try type([k, a])
+    expect("long press: \(foreign.id) -> English", en) { $0 == (caps ? "KA" : "ka") }
+    // From English the press goes round and the hold comes back.
+    if !caps { text.string = ""; try hold(target.keyCode); try type([k, a]) }
+    expect("long press: English uppercase", en) { $0 == "KA" && caps }
+    text.string = ""; try press(target.keyCode); try type([k, a])
+    expect("preserved: English uppercase -> \(foreign.id) types its own", foreign) { foreignText($0) && !caps }
+    text.inputContext?.discardMarkedText(); text.string = ""; try press(target.keyCode); try type([g, k])
+    expect("preserved: -> Korean", ko) { $0 == "하" && !caps }
+    text.string = ""; try press(target.keyCode); try type([k, a])
+    expect("preserved: back in English uppercase", en) { $0 == "KA" && caps }
+    // Into Korean with the Korean/English key, as typing would.
+    text.string = ""; try press(target.keyCode); try press(target.keyCode); try hold(target.keyCode); try type([k, a])
+    expect("long press: Korean -> English lowercase", en) { $0 == "ka" && !caps }
     print("PROBE RESULT: \(passed)/\(total) added input source cases")
     guard passed == total else { throw failure(7, "Added input source expectations failed.") }
 }
@@ -1123,6 +1474,48 @@ func runUniversalControlTests() {
                  "A service outside the kernel is another Mac's, looked up once")
     key.setIntegerValueField(RemoteKeyboards.senderField!, value: 4294969256)
     featureCheck(!keyboards.sentFromOtherMac(key), "Posted events and this Mac's keyboards are local")
+    featureCheck(HIDKeyboardDevice.local(4294969256, kernel: [4294969256]) && !HIDKeyboardDevice.local(34407378380128265, kernel: [4294969256])
+                 && !HIDKeyboardDevice.local(nil, kernel: []), "Another Mac's keyboards are not listed for mapping")
+    featureCheck(HIDKeyboardDevice.local(34407378380128265, kernel: nil), "Without the kernel's list, every keyboard stays")
+    // Compatibility mode: decided at the press, so repeats and the release follow it; a long hold does not switch.
+    var gate = NativeRemoteGate(), asked = 0
+    func ask(_ answer: Bool) -> () -> Bool { { asked += 1; return answer } }
+    featureCheck(gate.handle(code: 80, down: true, repeatKey: false, now: 1, claims: ask(false)) == (false, false)
+                 && gate.handle(code: 80, down: true, repeatKey: true, now: 1.1, claims: ask(true)) == (false, false)
+                 && gate.handle(code: 80, down: false, repeatKey: false, now: 1.2, claims: ask(true)) == (false, false) && asked == 1,
+                 "An unclaimed press keeps its repeats and release")
+    featureCheck(gate.handle(code: 80, down: true, repeatKey: false, now: 2, claims: ask(true)) == (true, false)
+                 && gate.handle(code: 80, down: true, repeatKey: true, now: 2.1, claims: ask(false)) == (true, false)
+                 && gate.handle(code: 80, down: false, repeatKey: false, now: 2.2, claims: ask(false)) == (true, true) && asked == 2,
+                 "A claimed press passes with its repeats and release, which switches")
+    _ = gate.handle(code: 80, down: true, repeatKey: false, now: 3, claims: ask(true))
+    featureCheck(gate.handle(code: 80, down: false, repeatKey: false, now: 3.5, claims: ask(true)) == (true, false), "A long hold does not switch")
+    _ = gate.handle(code: 80, down: true, repeatKey: false, now: 4, claims: ask(true))
+    featureCheck(gate.handle(code: 80, down: true, repeatKey: false, now: 5, claims: ask(false)) == (false, false) && gate.held.isEmpty,
+                 "A new press after a missed release decides again")
+    let suite = "io.gksdud.universal-control-tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(true, forKey: "escapeToEnglish")
+    let engine = Engine(defaults: defaults, discover: { [] })
+    let delegate = AppDelegate(engine: engine)
+    delegate.remoteKeyboards.inKernel = { $0 < 1 << 40 }
+    let code = Int64(engine.target.keyCode)
+    let remote = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!
+    remote.setIntegerValueField(RemoteKeyboards.senderField!, value: 34407378380128265)
+    let local = remote.copy()!; local.setIntegerValueField(RemoteKeyboards.senderField!, value: 4294969256)
+    featureCheck(!delegate.passesNatively(remote, code: code, down: true, repeated: false), "Off by default")
+    defaults.set(true, forKey: "universalControlCompat")
+    featureCheck(!delegate.passesNatively(local, code: code, down: true, repeated: false), "This Mac's keys keep the press switch")
+    featureCheck(!delegate.passesNatively(remote, code: 0, down: true, repeated: false), "Other keys from there are left alone")
+    engine.paused = true
+    featureCheck(!delegate.passesNatively(remote, code: code, down: true, repeated: false), "Paused, nothing is claimed")
+    engine.paused = false
+    featureCheck(delegate.passesNatively(remote, code: code, down: true, repeated: false) && delegate.sentSwitch == nil,
+                 "The other Mac's press goes on as it came, not switching yet")
+    defaults.set(false, forKey: "universalControlCompat")
+    featureCheck(delegate.passesNatively(remote, code: code, down: false, repeated: false) && delegate.sentSwitch != nil,
+                 "Its release follows even after turning it off, and ESC hears of the switch")
     // The other Mac's key-up right after a long press here, still in the switching window, is not learned from; the next
     // press from there sets the case straight whatever the lock here did meanwhile.
     for upper in [false, true] {
@@ -1136,6 +1529,200 @@ func runUniversalControlTests() {
         caps.followSender(upper)
         featureCheck(caps.beforeLongPress(actual: !upper, preserving: true) == upper, "A long press toggles from the sending keyboard's lock")
     }
-    print("PASS: Universal Control long press told from the tap's, other Mac's keys by sending service, its lock followed")
+    print("PASS: Universal Control long press told from the tap's, other Mac's keys by sending service, its lock followed, compatibility mode")
 }
+
+func runSourceSwitchTests() {
+    let name = "io.gksdud.source-switch-tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    let delegate = AppDelegate(engine: Engine(defaults: defaults, discover: { [] }))
+    // Not the app that happens to be in front while the tests run.
+    delegate.frontmostPID = { 100 }
+    delegate.switchLanding = "com.example.Target"; delegate.sourceSwitchOwner = -1
+    delegate.nextSent = ("from", "to", "F19")
+    let oldGeneration = delegate.landingGeneration
+    delegate.cancelSourceSwitch()
+    featureCheck(delegate.switchLanding == nil && delegate.sourceSwitchOwner == nil && delegate.nextSent == nil
+        && delegate.queuedSwitch == nil && !delegate.holdKeys && delegate.landingGeneration > oldGeneration,
+        "Focus loss invalidates delayed corrections and releases switch state")
+    delegate.switchLanding = "com.example.Target"
+    delegate.sourceSwitchOwner = 100
+    delegate.queuedSwitch = (InputSourceIdentity(id: "com.example.Queued", language: "en"), (CGEvent(source: nil)!, CGEvent(source: nil)!))
+    delegate.sourceMouseDown()
+    featureCheck(delegate.switchLanding == nil && delegate.queuedSwitch == nil && delegate.sourceSwitchOwner == nil,
+        "A mouse interaction cancels corrections and queued requests before a manual menu selection")
+    let rejectedGeneration = delegate.landingGeneration
+    featureCheck(!delegate.switchSource(to: InputSourceIdentity(id: "com.example.Target", language: "en"),
+        from: InputSourceIdentity(id: "com.example.Origin", language: "ko"), pulse: (CGEvent(source: nil)!, CGEvent(source: nil)!), owner: -1)
+        && delegate.sourceSwitchOwner == nil && delegate.landingGeneration == rejectedGeneration,
+        "A stale app owner is rejected before adopting a new front app or preparing any source")
+    var posted: [CGEvent] = []
+    delegate.postHeldKey = { posted.append($0) }
+    func key(_ down: Bool, repeated: Bool = false) -> CGEvent {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 5, keyDown: down)!
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: repeated ? 1 : 0)
+        return event
+    }
+    delegate.switchLanding = "target"
+    delegate.sourceSwitchOwner = 100
+    delegate.holdKeys = true; delegate.heldKeys = [key(true)]
+    delegate.sourceMouseDown()
+    featureCheck(posted.isEmpty && delegate.heldKeys.isEmpty && !delegate.holdKeys,
+        "Clicking another field in the same app discards buffered text instead of posting it under the click")
+    featureCheck(delegate.sourceDiscardedKeys.consumes(key(true, repeated: true))
+        && delegate.sourceDiscardedKeys.consumes(key(false)) && !delegate.sourceDiscardedKeys.consumes(key(true)),
+        "Discarded presses keep their repeats and release out of the new field, without swallowing a new press")
+    delegate.sourceDiscardedKeys.discard([key(true)])
+    featureCheck(!delegate.sourceDiscardedKeys.consumes(key(true)), "A fresh press recovers when the old release was lost")
+    delegate.sourceDiscardedKeys.discard([key(true), key(false)])
+    featureCheck(!delegate.sourceDiscardedKeys.consumes(key(false)), "A fully discarded pair does not claim an unrelated release")
+    featureCheck(!delegate.holdKey(key(false)) && delegate.heldKeys.isEmpty,
+        "A release whose press already reached the app is never captured and discarded")
+    featureCheck(!delegate.holdKey(key(true, repeated: true)) && !delegate.holdKey(key(false)) && delegate.heldKeys.isEmpty,
+        "Repeating an already delivered press cannot transfer ownership of its release into the buffer")
+    featureCheck(delegate.holdKey(key(true)) && delegate.holdKey(key(false)) && delegate.bufferedSourceKeys.isEmpty,
+        "Only a buffered press claims its release")
+    delegate.discardHeldKeys()
+    for external in ["origin", "foreign"] {
+        let beforeInterrupt = posted.count
+        delegate.switchLanding = "target"
+        delegate.sourceSwitchOwner = 100
+        delegate.sourceHistory = SourceHistory(["origin", "target"])
+        delegate.sourceArrival = SourceArrival(target: "target", origin: "origin")
+        delegate.sourceArrival?.observe("target", at: 1)
+        delegate.sourceArrival?.observe(external, at: 1.01)
+        delegate.queuedSwitch = (InputSourceIdentity(id: "queued", language: "en"), (CGEvent(source: nil)!, CGEvent(source: nil)!))
+        delegate.holdKeys = true; delegate.heldKeys = [key(true), key(false)]
+        delegate.nextSent = ("origin", "target", "F13"); delegate.engine.nextFailure.failed("F13", at: 1)
+        delegate.settleSourceArrival(external, at: 1.1)
+        featureCheck(delegate.engine.nextFailure.allows("F13", at: 1.2), "The next-source shortcut that reached its target is not held back by a later choice")
+        featureCheck(delegate.switchLanding == nil && delegate.sourceArrival == nil && delegate.queuedSwitch == nil
+            && delegate.sourceSwitchOwner == nil && delegate.heldKeys.isEmpty && !delegate.holdKeys && posted.count == beforeInterrupt + 2
+            && delegate.sourceHistory.previous(of: "origin") == nil && delegate.logicalSource == delegate.currentSource,
+            "An external choice cancels the old goal and queue but preserves same-field text; the next key starts from the actual source")
+    }
+    let afterInterrupts = posted.count
+    delegate.sourceSwitchOwner = 100
+    delegate.switchLanding = "target"
+    delegate.sourceArrival = SourceArrival(target: "target", origin: "origin")
+    delegate.sourceArrival?.observe("origin", at: 1)
+    delegate.settleSourceArrival("origin", at: 1.1)
+    featureCheck(delegate.switchLanding == "target" && posted.count == afterInterrupts, "An unchanged origin waits without sending another pulse")
+    delegate.sourceArrival?.observe("foreign", at: 1.2)
+    delegate.nextSent = ("origin", "target", "F13")
+    delegate.settleSourceArrival("foreign", at: 1.3)
+    featureCheck(delegate.switchLanding == nil && posted.count == afterInterrupts, "A third source is preserved even when the target was never seen")
+    featureCheck(!delegate.engine.nextFailure.allows("F13", at: 6.2) && delegate.engine.nextFailure.allows("F13", at: 6.3),
+        "The next-source shortcut that went elsewhere is left alone for a while")
+    delegate.engine.nextFailure.clear()
+    delegate.sourceSwitchOwner = 100
+    delegate.switchLanding = "target"
+    delegate.sourceArrival = SourceArrival(target: "target", origin: "origin")
+    delegate.sourceArrival?.observe("target", at: 2)
+    delegate.holdKeys = true; delegate.heldKeys = [key(true), key(false)]
+    delegate.settleSourceArrival("target", at: 2.1)
+    featureCheck(delegate.switchLanding == nil && !delegate.holdKeys && posted.count == afterInterrupts + 2,
+        "A stable intended arrival still releases its buffered press and release in order")
+    delegate.sourceSwitchOwner = 100
+    delegate.switchLanding = "target"
+    delegate.holdKeys = true; delegate.heldKeys = [key(true), key(false)]
+    let timeoutGeneration = delegate.landingGeneration
+    delegate.expireSourceSwitch(generation: timeoutGeneration - 1, owner: delegate.sourceSwitchOwner)
+    featureCheck(delegate.switchLanding == "target" && posted.count == afterInterrupts + 2, "A stale timeout cannot finish another request")
+    delegate.expireSourceSwitch(generation: timeoutGeneration, owner: delegate.sourceSwitchOwner)
+    featureCheck(delegate.switchLanding == nil && !delegate.holdKeys && posted.count == afterInterrupts + 4,
+        "A timeout in the same input window releases normal text without forcing an input source")
+    var waiting = SourceArrival(target: "target", origin: "origin", started: 10)
+    featureCheck(!waiting.stalled(at: 10.29) && waiting.stalled(at: 10.3), "A switch that changed nothing is given a moment before it counts as unheard")
+    waiting.observe("origin", at: 10.1)
+    featureCheck(waiting.stalled(at: 10.3), "A notice that leaves the source where it started is still nothing")
+    waiting.observe("target", at: 10.2); waiting.observe("origin", at: 10.25)
+    featureCheck(!waiting.stalled(at: 10.5), "A switch that reached its target and was undone is not retried")
+    var elsewhere = SourceArrival(target: "target", origin: "origin", started: 10)
+    elsewhere.observe("foreign", at: 10.1)
+    featureCheck(!elsewhere.stalled(at: 10.5), "A switch that went elsewhere is settled as one, not retried")
+    func stall() {
+        delegate.sourceSwitchOwner = 100
+        delegate.switchLanding = "target"
+        delegate.sourceHistory = SourceHistory(["origin", "target"])
+        delegate.sourceArrival = SourceArrival(target: "target", origin: "origin", started: 10)
+        delegate.queuedSwitch = (InputSourceIdentity(id: "queued", language: "en"), (CGEvent(source: nil)!, CGEvent(source: nil)!))
+        delegate.nextSent = ("origin", "target", "F13")
+        delegate.holdKeys = true; delegate.heldKeys = [key(true), key(false)]
+    }
+    let beforeStall = posted.count
+    delegate.engine.nextFailure.clear()
+    var answers = true
+    delegate.keyFocusAnswers = { answers }
+    stall()
+    delegate.retryStalledSwitch(at: 10.2)
+    featureCheck(delegate.switchLanding == "target" && delegate.queuedSwitch != nil && posted.count == beforeStall,
+        "A key right after a switch still waits behind it")
+    answers = false
+    delegate.retryStalledSwitch(at: 10.6)
+    featureCheck(delegate.switchLanding == "target" && delegate.queuedSwitch != nil && delegate.engine.nextFailure.allows("F13", at: 10.7),
+        "A busy app keeps the first shortcut to go through: nothing is sent on top of it")
+    answers = true
+    delegate.frontmostPID = { 7 }
+    delegate.retryStalledSwitch(at: 10.6)
+    featureCheck(delegate.switchLanding == "target", "Another app's unheard switch is left to its own cancellation")
+    delegate.frontmostPID = { 100 }
+    delegate.retryStalledSwitch(at: 10.6)
+    featureCheck(delegate.switchLanding == nil && delegate.sourceArrival == nil && delegate.queuedSwitch == nil && !delegate.holdKeys
+        && posted.count == beforeStall + 2 && delegate.sourceHistory.previous(of: "origin") == nil
+        && delegate.logicalSource == delegate.currentSource && !delegate.engine.nextFailure.allows("F13", at: 10.7),
+        "A key pressed after an unheard switch gives it up and starts from the source in use, by selections")
+    delegate.engine.nextFailure.clear()
+    // The process macOS switches to the previous source with, ended and started again.
+    var up = true, there = true, starts = 0, clock: TimeInterval = 100, upAt: TimeInterval?
+    var switcher = InputSwitcher()
+    switcher.running = { up }; switcher.present = { there }; switcher.start = { starts += 1 }
+    switcher.now = { clock }
+    switcher.pause = { clock += $0; if let at = upAt, clock >= at { up = true } }
+    switcher.wake(waiting: true)
+    featureCheck(starts == 0 && clock == 100, "A running input switcher is left alone and nothing waits")
+    up = false; there = false
+    switcher.wake(waiting: true)
+    featureCheck(starts == 0 && clock == 100, "Without the switcher's launch agent nothing is started or waited for")
+    there = true; upAt = 100.1
+    switcher.wake(waiting: true)
+    featureCheck(starts == 1 && up && clock >= 100.1 && clock < 100.12 && !switcher.pending, "A pulse starts an ended switcher and waits until it is up")
+    up = false; upAt = 200.1; clock = 200
+    switcher.wake(waiting: false)
+    featureCheck(starts == 2 && clock == 200, "Found gone between presses, it is started without waiting")
+    clock = 200.05
+    switcher.wake(waiting: true)
+    featureCheck(starts == 2 && up && clock >= 200.1 && clock < 200.12, "A pulse right after that start waits for it instead of starting another")
+    up = false; upAt = nil; clock = 300
+    switcher.wake(waiting: true)
+    featureCheck(starts == 3 && !up && clock >= 300.3 && clock < 300.32, "One that does not come up is waited for only so long")
+    clock = 301
+    switcher.wake(waiting: true); switcher.wake(waiting: false)
+    featureCheck(starts == 3 && clock == 301, "And is then left alone for a while: no press waits again, nothing is started again")
+    clock = 311
+    switcher.wake(waiting: false)
+    featureCheck(starts == 4 && switcher.gap == 40, "Later it is tried again")
+    clock = 330
+    switcher.wake(waiting: false); switcher.wake(waiting: true)
+    featureCheck(starts == 4 && clock == 330, "Each time it does not come up, the next try is further away")
+    clock = 352
+    switcher.wake(waiting: false)
+    up = true; switcher.wake(waiting: false)
+    featureCheck(starts == 5 && !switcher.pending, "Up at last, that start is over")
+    up = false; clock = 360
+    switcher.wake(waiting: false)
+    let short = switcher.gap
+    clock = 380
+    switcher.wake(waiting: false)
+    featureCheck(starts == 5 && short == 600 && switcher.gap == 600, "Ended soon after its start, it is not started again at once, and that is counted once")
+    upAt = 380.05
+    switcher.wake(waiting: true)
+    featureCheck(starts == 6 && up && clock < 380.07, "A pulse still starts it then")
+    up = false; clock = 500
+    switcher.wake(waiting: false)
+    featureCheck(starts == 7 && switcher.gap == InputSwitcher.rest, "One that ran for a while is started again at once")
+    print("PASS: source switch ownership, same-app click buffer disposal, discarded releases, external choices, queued cancellation, unheard switches and the ended input switcher")
+}
+
 #endif

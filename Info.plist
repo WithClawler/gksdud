@@ -7,7 +7,7 @@
 <key>CFBundleExecutable</key><string>gksdud</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0.1</string>
+<key>CFBundleShortVersionString</key><string>2.3.0</string>
 <key>CFBundleVersion</key><string>38</string>
 <key>NSHumanReadableCopyright</key><string>© 2026 CodingNoye · codingnoye@gmail.com</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -15,4 +15,5 @@
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleAllowMixedLocalizations</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>다른 기기의 gksdud와 입력 소스를 맞추는 데 사용합니다.</string>
 </dict></plist>
