@@ -70,6 +70,12 @@ func runRemoteTests() {
     var event = posted(kVK_Option, right)
     precondition(event.type == .keyDown && code(event) == f19 && event.flags == .maskSecondaryFn, "The right Option is the mapped F-key")
     precondition(nativeSwitchPulse(from: event, marker: 1)?.0.flags == .maskSecondaryFn, "It switches as a mapped key does")
+    // A switch made while NoMachine's keys come in has their source, or NoMachine drops the ones after it.
+    let pulse = nativeSwitchPulse(keyCode: engine.target.keyCode, marker: 1)!.0, own = pulse.getIntegerValueField(.eventSourceStateID)
+    delegate.noMachineSource = 77; delegate.adoptNoMachineSource(pulse)
+    precondition(pulse.getIntegerValueField(.eventSourceStateID) == 77 && own != 77)
+    _ = posted(kVK_ANSI_A, pid: 9); precondition(delegate.noMachineSource != nil)
+    for pid in [Int64(0), 7] { _ = posted(kVK_ANSI_A, pid: 9); _ = posted(kVK_ANSI_A, pid: pid); precondition(delegate.noMachineSource == nil, "Other input takes it back") }
     event = posted(kVK_Option, right); precondition(event.type == .flagsChanged && event.flags.isEmpty, "A repeat is no press")
     event = posted(kVK_ANSI_A, right); precondition(event.type == .keyDown && event.flags.isEmpty, "A key typed before the release is typed plain")
     event = posted(kVK_ANSI_A, right, pid: 7); precondition(event.flags == right, "Another sender's keys keep theirs")

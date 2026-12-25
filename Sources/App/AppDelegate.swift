@@ -84,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     lazy var remoteAppsSettings = RemoteAppsSettings(owner: self)
     var remoteSenders = RemoteSenders()
     var noMachineSenders = RemoteSenders(RemoteSenders.noMachine)
+    // The event source of the last input, when NoMachine sent it.
+    var noMachineSource: Int64?
     var rightModifiers = RightModifierMapping()
     var loneCommand = LoneCommandGate()
     // The last key or click came from another machine's keyboard or pointer.

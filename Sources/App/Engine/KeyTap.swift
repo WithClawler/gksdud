@@ -78,7 +78,7 @@ extension AppDelegate {
         releaseHeldKeys()
         keyTapSource = nil; keyTap = nil; pressGate.held.removeAll(); nativeRemote = NativeRemoteGate(); spaceGate = SpaceComboGate()
         sourceKeyGate.held.removeAll(); observedCaps = nil; backquote.reset(); loneCommand = LoneCommandGate(); remoteControlled = false
-        rightModifiers = RightModifierMapping(); telegramComposition.reset()
+        rightModifiers = RightModifierMapping(); noMachineSource = nil; telegramComposition.reset()
     }
     func ensureKeyTap() {
         defer { updateRemoteHold() }
@@ -162,7 +162,7 @@ extension AppDelegate {
                 if owner.engine.active && type == .keyDown && owner.engine.telegramEnter
                     && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == TelegramEnter.bundleID,
                    let pulse = owner.telegramComposition.handle(event, korean: owner.currentLanguage.hasPrefix("ko"), marker: owner.nativePulseMarker) {
-                    for stroke in pulse { stroke.post(tap: .cghidEventTap) }
+                    for stroke in pulse { owner.adoptNoMachineSource(stroke); stroke.post(tap: .cghidEventTap) }
                     return nil
                 }
                 if owner.engine.active && type == .keyDown && !repeated && code == Int64(owner.engine.target.keyCode) {
@@ -240,7 +240,7 @@ extension AppDelegate {
         // With the lock as it is now, not as when its key went down: the session takes the lock from posted events, and a
         // pulse read as off made restoring the case set the lock again mid-switch, which switched back.
         let caps = currentCaps
-        for event in [pulse.0, pulse.1] { event.flags = capsFlags(event.flags, caps: caps) }
+        for event in [pulse.0, pulse.1] { event.flags = capsFlags(event.flags, caps: caps); adoptNoMachineSource(event) }
         pulse.0.post(tap: .cghidEventTap); pulse.1.post(tap: .cghidEventTap)
     }
     // Only ESC asks, so the input source is read only while it is on.
